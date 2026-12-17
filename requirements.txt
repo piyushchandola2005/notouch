@@ -1,0 +1,4 @@
+pywebview>=6.2
+pillow>=11
+anthropic>=2.22   # only for the Claude API provider
+pyinstaller>=6   # only to build the exe

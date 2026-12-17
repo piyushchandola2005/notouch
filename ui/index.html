@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NoTouch</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.png">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><svg viewBox="0 0 24 24"><path d="M5 3l12.5 7.3-5.3 1.4 3.3 5.7-2.4 1.4-3.3-5.7L6 17.2z"/><path d="M19 2l.8 2.2L22 5l-2.2.8L19 8l-.8-2.2L16 5l2.2-.8z"/></svg></div>
+      <div><div class="brand-name">NoTouch</div><div class="brand-sub" id="brand-sub">Starting...</div></div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="sidebar-foot" id="ai-chip"></div>
+  </aside>
+
+  <main>
+    <!-- HOME -->
+    <section class="page" id="page-home">
+      <header class="large-title"><h1>Home</h1><div class="title-actions"><button class="btn tinted" data-act="check">Check now</button></div></header>
+      <div class="hero" id="hero"></div>
+      <div class="tiles" id="tiles"></div>
+
+      <h3 class="group-title">Talk to <span class="agent-name">Hermes</span></h3>
+      <div class="group composer">
+        <textarea id="composer" rows="3" placeholder="Tell the agent what to do. The AI can turn it into a clear message, or start an autopilot run toward it as a goal."></textarea>
+        <div class="row-actions">
+          <button class="btn" data-act="draft">AI draft</button>
+          <button class="btn" data-act="send">Send as is</button>
+          <span class="spacer"></span>
+          <button class="btn filled" data-act="autostart">Start autopilot</button>
+        </div>
+      </div>
+
+      <div id="queue-wrap"></div>
+      <h3 class="group-title">Recent</h3>
+      <div class="group list" id="feed"></div>
+    </section>
+
+    <!-- INBOX -->
+    <section class="page" id="page-inbox">
+      <header class="large-title"><h1>Inbox</h1></header>
+      <p class="lead">Messages from people you haven't marked as trusted, replies to people, drafts, and anything the AI wasn't sure about wait here for your OK. They also go to your phone.</p>
+      <div id="inbox"></div>
+    </section>
+
+    <!-- DUTIES -->
+    <section class="page" id="page-duties">
+      <header class="large-title"><h1>Duties</h1><div class="title-actions"><button class="btn filled" data-act="newduty">New duty</button></div></header>
+      <p class="lead">Jobs the AI does on a schedule by reading a window on your screen. For example: every 4 minutes read Teams, work on requests from your lead in <span class="agent-name">Hermes</span>, and ask you about everyone else.</p>
+      <div id="duties"></div>
+    </section>
+
+    <!-- PEOPLE -->
+    <section class="page" id="page-people">
+      <header class="large-title"><h1>People</h1></header>
+      <p class="lead">When a duty reads a message, the sender decides what happens. <b>Trusted</b> people's requests go straight to <span class="agent-name">Hermes</span> as work. Everyone else's wait in your inbox. Replies to anyone always need your OK.</p>
+      <div class="group form-row">
+        <input id="person-name" placeholder="Name as shown in the chat app, e.g. Alex">
+        <input id="person-note" placeholder="Role or note (optional)">
+        <label class="inline-switch"><span>Trusted</span><input type="checkbox" class="switch" id="person-trusted" checked></label>
+        <button class="btn filled" data-act="addperson">Add</button>
+      </div>
+      <div class="group list" id="people"></div>
+      <p class="footnote">A saved name matches when all its words appear in the sender's name, so "Alex" matches "Alex Kim". Trust is based on the display name the chat app shows.</p>
+    </section>
+
+    <!-- MEMORY -->
+    <section class="page" id="page-memory">
+      <header class="large-title"><h1>Memory</h1><div class="title-actions"><button class="btn" data-act="memrefresh">Refresh</button></div></header>
+      <p class="lead">Everything NoTouch learns is stored on this PC as a graph: people, tasks, projects and messages, and how they connect. When a message arrives, the AI gets only the part of the graph around that person and topic.</p>
+      <div class="tiles small" id="memstats"></div>
+      <div class="mem-layout">
+        <div class="group graph-wrap"><canvas id="graph"></canvas><div class="legend" id="legend"></div></div>
+        <div class="group mem-side">
+          <input id="memsearch" class="search" placeholder="Search memory">
+          <div id="memdetail" class="memdetail"><p class="muted">Click a dot, or search, to see what NoTouch knows.</p></div>
+        </div>
+      </div>
+      <div class="danger-row"><button class="btn destructive" data-act="memclear">Erase all memory</button></div>
+    </section>
+
+    <!-- AI -->
+    <section class="page" id="page-ai">
+      <header class="large-title"><h1>AI</h1><div class="title-actions"><button class="btn" data-act="airefresh">Refresh</button></div></header>
+      <p class="lead">Pick the AI that reads your screen and makes decisions. The ones marked "App" use an AI app on this PC that you sign in to with your own account, so there's no API key. "API" ones are billed per use to the account the key or sign-in belongs to.</p>
+      <div id="providers"><div class="group pad muted">Checking which AIs are installed...</div></div>
+    </section>
+
+    <!-- PHONE -->
+    <section class="page" id="page-phone">
+      <header class="large-title"><h1>Phone</h1></header>
+      <p class="lead">NoTouch talks to you through your own Telegram bot: alerts, your inbox, a live control panel, and commands. Only your chat can control it.</p>
+      <div id="phone"></div>
+    </section>
+
+    <!-- ACTIVITY -->
+    <section class="page" id="page-activity">
+      <header class="large-title"><h1>Activity</h1><div class="title-actions"><button class="btn" data-act="openlogs">Open log folder</button></div></header>
+      <div class="group pad report" id="report"></div>
+      <h3 class="group-title">Today's log</h3>
+      <div class="group pad mono" id="logtext"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+      <header class="large-title"><h1>Settings</h1></header>
+      <h3 class="group-title">Agent app</h3>
+      <div class="group list">
+        <div class="cell"><div class="cell-main"><div>Name</div><div class="sub">How NoTouch refers to it</div></div><input class="cell-input" data-set="agent_name"></div>
+        <div class="cell"><div class="cell-main"><div>Window title contains</div><div class="sub">Used to find and capture its window</div></div><input class="cell-input" data-set="hermes_title"></div>
+        <div class="cell"><div class="cell-main"><div>Check automatically</div><div class="sub">Alerts you when it needs you or finishes</div></div><input type="checkbox" class="switch" data-set="watch_enabled"></div>
+        <div class="cell"><div class="cell-main"><div>Check every</div></div><div class="stepper" data-set="watch_minutes" data-unit="min"></div></div>
+        <div class="cell"><div class="cell-main"><div>Autopilot message limit</div><div class="sub">It pauses and asks you after this many</div></div><div class="stepper" data-set="auto_max_steps" data-unit=""></div></div>
+      </div>
+      <h3 class="group-title">Mouse mover</h3>
+      <div class="group list">
+        <div class="cell"><div class="cell-main"><div>Move after</div><div class="sub">Minutes without keyboard or mouse input</div></div><div class="stepper" data-set="move_minutes" data-unit="min"></div></div>
+        <div class="cell"><div class="cell-main"><div>Stop when the agent finishes</div></div><input type="checkbox" class="switch" data-set="stop_mover_when_done"></div>
+      </div>
+      <h3 class="group-title">Daily report</h3>
+      <div class="group list">
+        <div class="cell"><div class="cell-main"><div>Send to Telegram at</div><div class="sub">24-hour time, or "off"</div></div><input class="cell-input short" data-set="report_time"></div>
+      </div>
+      <p class="footnote">The agent window can sit behind other windows, but not minimized. Settings, people and duties are stored in %APPDATA%\NoTouch. API keys and the bot token are encrypted with your Windows account.</p>
+    </section>
+  </main>
+</div>
+
+<div class="sheet-backdrop" id="sheet-backdrop">
+  <div class="sheet" id="sheet"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
