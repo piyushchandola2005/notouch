@@ -44,11 +44,6 @@ def main():
             window.evaluate_js(f"window.notouch && window.notouch.{kind}({json.dumps(payload, default=str)})")
         except Exception:  # noqa: BLE001 - window may be closing
             pass
-        if kind in ("alert", "inbox"):
-            try:
-                window.restore()
-            except Exception:  # noqa: BLE001
-                pass
 
     engine.listeners.append(push)
     window.events.closing += lambda: engine.shutdown()

@@ -53,7 +53,13 @@ class Api:
 
     # --- agent
     def check(self):
-        self._e.do(self._e.start_check)
+        self._e.do(self._e.start_check, False, True)
+
+    def alert_ack(self, aid=None):
+        self._call(self._e.ack_alert, int(aid) if aid else None)
+
+    def alert_test(self):
+        self._call(self._e.test_alert)
 
     def mover(self, on):
         self._call(self._e.set_mover, bool(on), "from the app")
@@ -64,8 +70,25 @@ class Api:
     def draft(self, text):
         self._e.do(self._e.draft, text)
 
-    def auto_start(self, goal):
-        self._call(self._e.start_auto, goal, "you")
+    def auto_start(self, goal, minutes=None):
+        return self._call(self._e.start_session, goal, None if minutes in (None, "") else int(minutes), "you")
+
+    def session_extend(self, minutes=30):
+        return self._call(self._e.extend_session, int(minutes))
+
+    def ask(self, text):
+        self._e.ask(text, "pc")
+
+    def cloud_sign_in(self, email, password, name):
+        return self._e.cloud.sign_in(email, password, name)  # blocking network call, not on the engine thread
+
+    def cloud_sign_out(self):
+        self._e.cloud.sign_out()
+
+    def open_panel(self):
+        import webbrowser
+        from .cloud import PANEL_URL
+        webbrowser.open(PANEL_URL)
 
     def auto_stop(self):
         self._call(self._e.user_stop_auto)

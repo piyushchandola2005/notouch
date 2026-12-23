@@ -103,7 +103,7 @@ def move_cursor_randomly() -> tuple[int, int]:
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
-VK_RETURN, VK_MENU = 0x0D, 0x12
+VK_RETURN, VK_MENU, VK_F24 = 0x0D, 0x12, 0x87
 SW_RESTORE = 9
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -207,13 +207,27 @@ def type_into_window(title_part: str, text: str) -> str | None:
         return f'No window with "{title_part}" in its title is open'
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
-    # Tapping Alt first lets a background app take the foreground on Windows.
-    alt = (INPUT * 2)(_key(VK_MENU), _key(VK_MENU, flags=KEYEVENTF_KEYUP))
-    user32.SendInput(2, alt, ctypes.sizeof(INPUT))
-    user32.SetForegroundWindow(hwnd)
-    time.sleep(0.4)
     if user32.GetForegroundWindow() != hwnd:
-        return "Couldn't bring the Hermes window to the front"
+        # Windows only lets the app that got the last input take the foreground. Tapping F24
+        # (a key no app uses) gives us that right. Alt works too, but web apps swallow the
+        # next keystroke after an Alt tap.
+        tap = (INPUT * 2)(_key(VK_F24), _key(VK_F24, flags=KEYEVENTF_KEYUP))
+        user32.SendInput(2, tap, ctypes.sizeof(INPUT))
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.4)
+        if user32.GetForegroundWindow() != hwnd:
+            alt = (INPUT * 2)(_key(VK_MENU), _key(VK_MENU, flags=KEYEVENTF_KEYUP))
+            user32.SendInput(2, alt, ctypes.sizeof(INPUT))
+            user32.SetForegroundWindow(hwnd)
+            time.sleep(0.5)
+    if user32.GetForegroundWindow() != hwnd:
+        return "Couldn't bring the window to the front"
+    try:  # put the cursor in the message box, so the text can't land anywhere else
+        from .uia import focus_input
+        focus_input(hwnd)
+    except Exception:  # noqa: BLE001
+        pass
+    time.sleep(0.35)  # let the app settle its focus before the first key
 
     text = " ".join(text.split())  # one line, so Enter only fires once at the end
     units = text.encode("utf-16-le")

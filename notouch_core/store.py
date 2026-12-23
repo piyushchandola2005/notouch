@@ -32,6 +32,15 @@ DEFAULTS = {
     "agent_name": "Hermes",   # what the AI agent app is called (shown in messages)
     "duties": [],             # scheduled jobs, see engine.Engine.duty_save
     "people": [],             # [{"name", "trusted", "note"}]
+    "read_full_replies": True,  # press the agent's Copy button to read its whole last reply
+    "alerts_enabled": True,     # calls, meetings and urgent messages -> phone
+    "alert_only_away": True,    # only when you've been away from the keyboard for a minute
+    "alert_keywords": "urgent, asap, emergency, call me, right now, important",
+    "alert_trusted": True,      # any notification from a trusted person counts as urgent
+    "alert_repeats": 3,         # how many times to ping until you tap Got it
+    "session_minutes": 60,      # default length of a work session (0 = until done)
+    "session_permissions": "",  # what the AI may approve during sessions ("" = safe default)
+    "report_every": 15,         # progress report during sessions, minutes
     "ai_provider": "claude_code",
     "ai_models": {},          # provider id -> {"fast": ..., "smart": ...}
     "secrets": {},            # name -> DPAPI-encrypted, base64

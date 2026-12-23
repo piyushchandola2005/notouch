@@ -15,7 +15,7 @@ LOG_LABELS = {
     "auto_pause": "Autopilot paused", "auto_resume": "Autopilot resumed",
     "auto_end": "Autopilot ended", "user_send": "You -> agent",
     "duty": "Duty ran", "message": "Message", "inbox": "Needs you",
-    "handled": "Handled", "reply_sent": "Reply sent", "ai": "AI changed",
+    "handled": "Handled", "reply_sent": "Reply sent", "ai": "AI changed", "alert": "ALERT",
 }
 
 

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NoTouch</title>
+  <meta name="description" content="Control your NoTouch PC agent from anywhere.">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="NoTouch">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+</head>
+<body>
+  <!-- ============================================================ sign in -->
+  <section id="auth" class="auth" hidden>
+    <div class="auth-card">
+      <img class="auth-logo" src="icon-192.png" alt="">
+      <h1>NoTouch</h1>
+      <p class="muted" id="auth-sub">Sign in to control your PC from anywhere.</p>
+
+      <form id="auth-form" class="group form" autocomplete="on">
+        <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="username" required></label>
+        <label class="field" id="auth-pass-row"><span>Password</span><input id="auth-pass" type="password" autocomplete="current-password" minlength="6" required></label>
+      </form>
+      <button class="btn primary wide" id="auth-go" type="submit" form="auth-form">Sign in</button>
+      <div class="auth-links">
+        <button class="link" id="auth-switch" type="button">Create an account</button>
+        <button class="link" id="auth-forgot" type="button">Forgot password?</button>
+      </div>
+      <p class="auth-msg" id="auth-msg" role="status"></p>
+
+      <details class="selfhost">
+        <summary>Use your own Supabase project</summary>
+        <p class="muted small">Running your own copy? Paste your project URL and publishable (anon) key. Run <code>cloud/schema.sql</code> in it first.</p>
+        <div class="group form">
+          <label class="field"><span>URL</span><input id="sh-url" placeholder="https://xxxx.supabase.co"></label>
+          <label class="field"><span>Key</span><input id="sh-key" placeholder="sb_publishable_..."></label>
+        </div>
+        <div class="row gap">
+          <button class="btn" id="sh-save" type="button">Save</button>
+          <button class="btn plain" id="sh-reset" type="button">Use default</button>
+        </div>
+      </details>
+      <a class="muted small demo-link" href="?demo=1">Try the demo</a>
+    </div>
+  </section>
+
+  <!-- ============================================================ new password (recovery link) -->
+  <section id="recover" class="auth" hidden>
+    <div class="auth-card">
+      <img class="auth-logo" src="icon-192.png" alt="">
+      <h1>New password</h1>
+      <p class="muted">Choose a new password for your account.</p>
+      <div class="group form"><label class="field"><span>Password</span><input id="rec-pass" type="password" autocomplete="new-password" minlength="6"></label></div>
+      <button class="btn primary wide" id="rec-go" type="button">Save password</button>
+      <p class="auth-msg" id="rec-msg" role="status"></p>
+    </div>
+  </section>
+
+  <!-- ============================================================ app -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-mark" src="icon-192.png" alt="">
+        <div><div class="brand-name">NoTouch</div><div class="brand-sub" id="side-device">-</div></div>
+      </div>
+      <nav id="side-nav"></nav>
+      <div class="sidebar-foot" id="side-foot"></div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="top-left">
+          <button class="device-btn" id="device-btn" type="button">
+            <span class="dot" id="online-dot"></span><span id="device-name">-</span>
+          </button>
+        </div>
+        <h2 class="top-title" id="top-title">Home</h2>
+        <button class="icon-btn" id="gear" type="button" aria-label="Settings"></button>
+      </header>
+      <div class="banner" id="banner" hidden></div>
+
+      <main id="main">
+        <!-- Home -->
+        <section class="page" data-page="home">
+          <h1 class="large-title">Home</h1>
+          <div id="alerts"></div>
+          <div id="hero" class="hero"></div>
+          <div class="quick" id="quick"></div>
+          <h3 class="group-title">Work session</h3>
+          <div id="session"></div>
+          <p class="foot-note" id="ai-stats"></p>
+        </section>
+
+        <!-- Chat -->
+        <section class="page chat-page" data-page="chat">
+          <h1 class="large-title">Chat</h1>
+          <div class="chat" id="chat"></div>
+          <div class="composer">
+            <div class="composer-mode">
+              <label class="mini-toggle"><input type="checkbox" id="direct"><span>Send straight to the agent</span></label>
+            </div>
+            <div class="composer-row">
+              <textarea id="msg" rows="1" placeholder="Tell NoTouch what to do"></textarea>
+              <button class="send" id="send" type="button" aria-label="Send"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Inbox -->
+        <section class="page" data-page="inbox">
+          <h1 class="large-title">Inbox</h1>
+          <p class="lead">Things the agent wants your OK on.</p>
+          <div id="inbox"></div>
+        </section>
+
+        <!-- Duties -->
+        <section class="page" data-page="duties">
+          <div class="title-row"><h1 class="large-title">Duties</h1><button class="btn primary" id="duty-new" type="button">New duty</button></div>
+          <p class="lead">Jobs the agent does on a schedule by reading a window on your PC.</p>
+          <div id="duties"></div>
+          <h3 class="group-title">People</h3>
+          <div id="people"></div>
+          <div class="group form add-person">
+            <label class="field"><span>Name</span><input id="p-name" placeholder="Alex Kim"></label>
+            <label class="field"><span>Note</span><input id="p-note" placeholder="My lead"></label>
+            <label class="field check"><span>Trusted</span><input type="checkbox" class="switch" id="p-trusted"></label>
+          </div>
+          <button class="btn" id="p-add" type="button">Add person</button>
+          <h3 class="group-title">Learned patterns</h3>
+          <div id="patterns"></div>
+        </section>
+
+        <!-- Activity -->
+        <section class="page" data-page="activity">
+          <h1 class="large-title">Activity</h1>
+          <div id="activity"></div>
+        </section>
+
+        <!-- Settings -->
+        <section class="page" data-page="settings">
+          <h1 class="large-title">Settings</h1>
+          <h3 class="group-title">This PC</h3>
+          <div class="group list">
+            <div class="cell"><div class="cell-main">Name</div><input class="cell-input" id="dev-rename"></div>
+            <div class="cell"><div class="cell-main">Switch PC</div><button class="btn" id="dev-switch" type="button">Choose</button></div>
+          </div>
+          <h3 class="group-title">Agent</h3>
+          <div class="group list" id="set-agent"></div>
+          <h3 class="group-title">Work sessions</h3>
+          <div class="group list" id="set-session"></div>
+          <h3 class="group-title">Alerts</h3>
+          <div class="group list" id="set-alerts"></div>
+          <h3 class="group-title">Mouse mover</h3>
+          <div class="group list" id="set-mover"></div>
+          <h3 class="group-title">Account</h3>
+          <div class="group list">
+            <div class="cell"><div class="cell-main"><div id="acct-email">-</div><div class="sub">Signed in</div></div><button class="btn danger" id="signout" type="button">Sign out</button></div>
+          </div>
+          <p class="foot-note">The PC must be on with NoTouch open. Commands reach it within a few seconds.</p>
+        </section>
+      </main>
+
+      <nav class="tabbar" id="tabbar"></nav>
+    </div>
+  </div>
+
+  <!-- sheets -->
+  <div class="sheet-wrap" id="sheet-wrap" hidden>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+  </div>
+  <div class="viewer" id="viewer" hidden>
+    <div class="viewer-bar">
+      <button class="btn plain light" id="viewer-close" type="button">Close</button>
+      <span id="viewer-title"></span>
+      <button class="btn plain light" id="viewer-refresh" type="button">Refresh</button>
+    </div>
+    <div class="viewer-body"><img id="viewer-img" alt="Screenshot of the PC"><div class="viewer-wait" id="viewer-wait">Asking the PC for a screenshot...</div></div>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

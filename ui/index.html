@@ -25,14 +25,18 @@
       <div class="hero" id="hero"></div>
       <div class="tiles" id="tiles"></div>
 
-      <h3 class="group-title">Talk to <span class="agent-name">Hermes</span></h3>
+      <h3 class="group-title">Ask NoTouch</h3>
+      <div class="group list" id="chat"></div>
       <div class="group composer">
-        <textarea id="composer" rows="3" placeholder="Tell the agent what to do. The AI can turn it into a clear message, or start an autopilot run toward it as a goal."></textarea>
+        <textarea id="composer" rows="3" placeholder="Tell NoTouch what to do: &quot;open Teams and tell me my unread messages&quot;, &quot;work with Hermes for 1 hour on the open issues, commit but don't push&quot;..."></textarea>
         <div class="row-actions">
+          <button class="btn" data-act="send">Send to <span class="agent-name">Hermes</span> as is</button>
           <button class="btn" data-act="draft">AI draft</button>
-          <button class="btn" data-act="send">Send as is</button>
           <span class="spacer"></span>
-          <button class="btn filled" data-act="autostart">Start autopilot</button>
+          <select id="sessmins" class="cell-input short" title="Work session length">
+            <option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="0">Until done</option></select>
+          <button class="btn" data-act="autostart">Start work session</button>
+          <button class="btn filled" data-act="ask">Ask NoTouch</button>
         </div>
       </div>
 
@@ -94,7 +98,10 @@
     <!-- PHONE -->
     <section class="page" id="page-phone">
       <header class="large-title"><h1>Phone</h1></header>
-      <p class="lead">NoTouch talks to you through your own Telegram bot: alerts, your inbox, a live control panel, and commands. Only your chat can control it.</p>
+      <p class="lead">Control NoTouch from anywhere with the web panel (works on any phone, add it to your Home Screen). Telegram is optional, for urgent pop-up notifications.</p>
+      <h3 class="group-title">Web panel</h3>
+      <div id="cloud"></div>
+      <h3 class="group-title">Telegram (optional)</h3>
       <div id="phone"></div>
     </section>
 
@@ -121,6 +128,26 @@
       <div class="group list">
         <div class="cell"><div class="cell-main"><div>Move after</div><div class="sub">Minutes without keyboard or mouse input</div></div><div class="stepper" data-set="move_minutes" data-unit="min"></div></div>
         <div class="cell"><div class="cell-main"><div>Stop when the agent finishes</div></div><input type="checkbox" class="switch" data-set="stop_mover_when_done"></div>
+      </div>
+      <h3 class="group-title">Work sessions</h3>
+      <div class="group list">
+        <div class="cell"><div class="cell-main"><div>Default length</div><div class="sub">0 = until the work is done</div></div><div class="stepper" data-set="session_minutes" data-unit="min"></div></div>
+        <div class="cell"><div class="cell-main"><div>Progress report every</div></div><div class="stepper" data-set="report_every" data-unit="min"></div></div>
+        <div class="cell" style="flex-wrap:wrap"><div class="cell-main"><div>What the AI may approve without asking</div><div class="sub">Plain English. Empty = reading and editing project files, tests, builds, dev installs and commits on the current branch. Push, deploy, delete, payments and contacting people are always asked unless you name them here.</div></div>
+          <textarea class="cell-input" style="width:100%;margin-top:8px;text-align:left" rows="3" data-set="session_permissions" placeholder="e.g. Approve everything inside the repo, including pushing to my feature branches. Never push to main."></textarea></div>
+      </div>
+      <h3 class="group-title">Emergency alerts</h3>
+      <div class="group list">
+        <div class="cell"><div class="cell-main"><div>Alert my phone about calls, meetings and urgent messages</div><div class="sub">Reads Windows notifications and call pop-ups. No AI and no screenshots, so it's free and instant</div></div><input type="checkbox" class="switch" data-set="alerts_enabled"></div>
+        <div class="cell"><div class="cell-main"><div>Only when I'm away</div><div class="sub">After a minute without keyboard or mouse input. Pings stop when you're back</div></div><input type="checkbox" class="switch" data-set="alert_only_away"></div>
+        <div class="cell"><div class="cell-main"><div>Anything from trusted people is urgent</div></div><input type="checkbox" class="switch" data-set="alert_trusted"></div>
+        <div class="cell"><div class="cell-main"><div>Urgent words</div><div class="sub">A notification containing any of these counts as urgent</div></div><input class="cell-input wide" data-set="alert_keywords"></div>
+        <div class="cell"><div class="cell-main"><div>Ping me up to</div><div class="sub">Repeats until you tap Got it</div></div><div class="stepper" data-set="alert_repeats" data-unit="times"></div></div>
+        <div class="cell"><div class="cell-main"><div>Try it</div><div class="sub">Sends a test call alert to your phone. NoTouch never pops up or beeps on the PC; every alert goes to Telegram</div></div><button class="btn" data-act="alerttest">Send test alert</button></div>
+      </div>
+      <h3 class="group-title">Reading apps</h3>
+      <div class="group list">
+        <div class="cell"><div class="cell-main"><div>Read the agent's full replies</div><div class="sub">Presses its Copy button in the background (no mouse) and puts your clipboard back. Skipped if your clipboard holds an image or files</div></div><input type="checkbox" class="switch" data-set="read_full_replies"></div>
       </div>
       <h3 class="group-title">Daily report</h3>
       <div class="group list">

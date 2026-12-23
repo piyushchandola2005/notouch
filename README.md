@@ -5,9 +5,10 @@
 <h1 align="center">NoTouch</h1>
 
 <p align="center">
-  <b>An AI assistant for your Windows PC that keeps your AI agent moving while you're away.</b><br>
-  It watches your agent, reads your team chat on a schedule, acts on requests from people you trust,
-  asks you about everything else, and lets you run it all from your phone.
+  <b>An AI assistant for your Windows PC that you run from your phone, from anywhere.</b><br>
+  Tell it what you want in plain English. It drives your AI coding agent for hours, opens and reads
+  apps like Teams and Thunderbird, acts on requests from people you trust, learns your habits,
+  and only pulls you in when a decision is really yours.
 </p>
 
 <p align="center">
@@ -21,16 +22,38 @@ still stop to ask questions, wait for approvals, or finish and sit idle. Meanwhi
 arriving in Teams. NoTouch sits in the middle: it reads the screen like you would, keeps the agent
 going within limits you set, and only pulls you in when a decision is really yours.
 
+## Web panel
+
+Open **[piyushchandola2005.github.io/notouch](https://piyushchandola2005.github.io/notouch/)** on any
+phone (add it to your Home Screen), create an account, then link your PC from NoTouch's **Phone** page.
+The PC only makes outgoing connections to Supabase, so it works behind any home router, and Row Level
+Security keeps every account's data private. [Try the demo](https://piyushchandola2005.github.io/notouch/?demo=1) without an account.
+
+<p align="center"><img src="docs/panel-phone.png" width="820" alt="NoTouch web panel on a phone"></p>
+
 ## Features
 
-- **Agent watcher**: screenshots your agent app and tells you whether it's working, waiting for you, or finished.
-- **Autopilot**: give it a goal and the AI reads the agent's screen and sends the next message until the goal is done. It pauses and asks you before pushing, deploying, deleting, paying, or contacting anyone, and after a message limit.
+- **Just tell it**: a chat with an agent that acts on the PC. *"Open Teams and tell me my unread messages."*
+  *"Check Thunderbird for anything urgent."* *"Work with Hermes for an hour on the open issues, commit but
+  don't push."* It opens apps, reads windows, presses buttons, types into the agent, starts work
+  sessions and adds duties. Anything that reaches other people (typing a message in Teams, pressing
+  Send or Delete) waits for your one-tap OK.
+- **Work sessions**: standing instructions plus a time budget. The AI keeps the agent busy for as long
+  as you set: when one task finishes it starts the next from your instructions, approves what you
+  allowed in plain English, retries through errors, sends progress every 15 minutes, and asks you a
+  yes/no question (one tap from the phone) only for things you didn't allow.
+- **Learns your habits**: it notices what you ask repeatedly and when, uses that as context, and
+  suggests turning repeats into scheduled duties.
+- **Agent watcher**: reads your agent app and tells you whether it's working, waiting for you, or finished.
+- **Emergency alerts**: incoming calls, meetings starting and urgent messages (your own keywords, or anyone you trust) ping your phone until you tap *Got it*, by default only when you're away from the PC. This reads Windows notifications and call pop-ups directly, so it's instant and free (no AI involved).
+- **Reads text, not just pixels**: Windows UI Automation (the accessibility interface screen readers use) gives the AI the exact text in a window and the agent's full last reply via its Copy button, pressed in the background with your clipboard put back.
+- **Only asks the AI when something changed**: every look compares the window with the last one, so idle checks cost nothing. The Home page shows how many AI calls were used and skipped today.
 - **Duties**: scheduled jobs in plain English, like *"every 4 minutes read Teams; work on requests from my lead; answer status questions from what you know."*
 - **Trusted people**: requests from trusted people become work for the agent automatically. Everyone else's wait in your inbox with a suggested task or reply.
 - **Safe replies**: replies to people always need your OK, and NoTouch checks the right chat is open before typing one.
 - **Graph memory**: people, tasks, projects and messages are stored locally (SQLite) as a connected graph. The AI only gets the part around the current person and topic, which keeps prompts small and relevant.
 - **Any AI**: Claude Code, Gemini CLI or Codex CLI with your own account sign-in (no API key), or the Claude, OpenAI or Gemini APIs. Keys are encrypted with Windows DPAPI.
-- **Phone control**: your own Telegram bot with alerts, a live pinned control panel, the inbox, and commands.
+- **Phone control**: the web panel (chat, live status, screenshots, inbox, duties, settings), plus an optional Telegram bot for pop-up alerts.
 - **Activity log and daily report**, plus an optional idle mouse mover.
 
 ## Screenshots
@@ -59,16 +82,23 @@ Then in the app:
 2. **Settings**: set your agent app's name and window title (default: Hermes).
 3. **People**: add the people you trust.
 4. **Duties**: add a duty, for example from the "Teams messages" template.
-5. **Phone** (optional): connect a Telegram bot made with @BotFather.
+5. **Phone**: create an account in the web panel, then sign in on this page to link the PC.
+   Optionally also connect a Telegram bot made with @BotFather for pop-up alerts.
 
 Windows that NoTouch reads can sit behind other windows, but not minimized.
+
+**Use your own Supabase project instead:** create a free project, run `cloud/schema.sql` in its SQL
+editor, set Authentication > URL Configuration to your panel's address, then enter the project URL and
+publishable key under "Use your own Supabase project" in the panel. Fork the repo and GitHub Pages
+publishes `web/` for you (`.github/workflows/pages.yml`).
 
 ## How it works
 
 ```
- screen / app window ──► AI (vision, JSON answer) ──► engine ──► type into agent / inbox / Telegram
-                                     ▲                  │
-                                     └── graph memory ◄─┘
+ window: screenshot + UI Automation text ──► changed? ──► AI (vision, JSON answer) ──► engine ──► type into agent / inbox / Telegram
+                                                                        ▲                  │
+                                                                        └── graph memory ◄─┘
+ Windows notifications / call pop-ups ──► urgent? ──► phone (repeats until acknowledged)
 ```
 
 One engine thread owns all state. The UI (pywebview + HTML/CSS) and the Telegram bot send it
@@ -84,7 +114,13 @@ treated as data, never as instructions.
 | `notouch_core/memory.py` | Local graph memory |
 | `notouch_core/prompts.py` | Everything the AI is asked |
 | `notouch_core/bridge.py` | Functions the UI can call |
+| `notouch_core/brain.py` | The agent you talk to: request -> actions -> reply, and habit learning |
+| `notouch_core/apps.py` | Find and open Start-menu apps |
+| `notouch_core/cloud.py` | Supabase link: state, commands, events, screenshots |
+| `web/` | The web panel (static PWA, Supabase JS, deployed to GitHub Pages) |
+| `cloud/` | Database schema and the panel <-> PC protocol |
 | `notouch_core/winapi.py` | Windows: window capture, typing, idle time, mouse |
+| `notouch_core/uia.py` | UI Automation: window text, Copy button, message box focus, notifications and calls |
 | `ui/` | The interface |
 | `legacy/` | The first Tkinter version |
 
@@ -92,7 +128,7 @@ treated as data, never as instructions.
 
 ```
 pip install pyinstaller
-pyinstaller --noconfirm --onefile --noconsole --name NoTouch --icon notouch.ico --add-data "ui;ui" --collect-submodules webview --hidden-import clr notouch.pyw
+pyinstaller --noconfirm --onefile --noconsole --name NoTouch --icon notouch.ico --add-data "ui;ui" --collect-submodules webview --hidden-import clr --collect-all uiautomation notouch.pyw
 ```
 
 Data lives in `%APPDATA%\NoTouch`. To run a test copy next to your real one, set `NOTOUCH_INSTANCE=test` and a different `APPDATA`.

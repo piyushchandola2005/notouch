@@ -15,6 +15,8 @@ What it does:
   - Telegram: alerts, a pinned control panel, and commands from your phone.
 """
 
+import hashlib
+import html as _html
 import itertools
 import os
 import queue
@@ -23,7 +25,6 @@ import threading
 import time
 import traceback
 import uuid
-import winsound
 from collections import deque
 
 from . import prompts as P
@@ -35,11 +36,18 @@ from .telegram import (BOT_COMMANDS, BOT_DESCRIPTION, BOT_SHORT_DESCRIPTION, BUT
                        HELP_HTML, MAIN_KEYBOARD, STATUS_LABELS, esc, inline_buttons, inline_rows,
                        telegram_api, telegram_find_chat, telegram_send, telegram_send_document,
                        telegram_send_photo)
-from .winapi import WindowMissing, grab, idle_seconds, move_cursor_randomly, type_into_window
+from . import uia
+from .brain import Brain
+from .cloud import Cloud
+from .winapi import (WindowMissing, find_window, grab, idle_seconds, move_cursor_randomly,
+                     type_into_window)
 
-AUTO_CHECK_SECONDS = 120
+AUTO_CHECK_SECONDS = 60
 QUEUE_CHECK_SECONDS = 90
 TICK = 1.0
+MAX_STATUS_REUSE = 30 * 60   # ask the AI at least this often, even if nothing changed
+ALERT_SCAN_SECONDS = 2   # Windows pop-ups stay about 5 seconds
+ALERT_LABELS = {"call": "Incoming call", "meeting": "Meeting starting", "notice": "Urgent message"}
 
 
 def _now_hm() -> str:
@@ -90,13 +98,23 @@ class Engine:
         self.tg_bot_name = ""
         self.cb_id = self.cb_text = None
         self._panel_due = 0.0
+        # change detection: what each window looked like at the last check
+        self.seen: dict[str, dict] = {}
+        self.screen_version = 0
+        self.stats = {"day": time.strftime("%Y-%m-%d"), "calls": 0, "skipped": 0}
+        # emergency alerts
+        self.alerts: dict[int, dict] = {}
+        self._alert_seen: dict[str, float] = {}
 
         self.log.write("app_start", f"mouse mover {'on' if self.mover_on else 'off'}",
                        mover=self.mover_on)
         self.event("NoTouch started", "app")
         self.stopped = False
+        self.brain = Brain(self)
+        self.cloud = Cloud(self)
         threading.Thread(target=self._loop, daemon=True, name="engine").start()
         threading.Thread(target=self._telegram_loop, daemon=True, name="telegram").start()
+        threading.Thread(target=self._alert_loop, daemon=True, name="alerts").start()
 
     # ================================================================ plumbing
     def do(self, fn, *args, **kw):
@@ -120,6 +138,146 @@ class Engine:
 
     def persist(self):
         save_settings(self.s)
+
+    def changed(self):
+        """Something the UIs show changed (they pick it up on their next refresh)."""
+        self.update_panel()
+
+    # ================================================================ talking to the brain
+    def ask(self, text: str, source: str = "pc"):
+        self.brain.ask(text, source)
+
+    def chat(self, who: str, text: str, step: bool = False, source: str = ""):
+        if not step:
+            self.s["chat"].append({"who": who, "text": text[:4000], "t": time.time(), "hm": _now_hm()})
+            del self.s["chat"][:-40]
+            self.persist()
+        self.cloud.post("chat", who, text, {"step": step})
+        if who == "agent" and not step:
+            self.event("NoTouch replied", "ai", text[:200])
+            if source == "telegram" or (self.tg_token and not self.cloud.linked):
+                self.reply(f"<b>NoTouch</b>\n{esc(text)}", cloud=False)
+        self.notify_ui("chat", {"who": who, "text": text, "step": step})
+
+    def cloud_snapshot(self) -> dict:
+        s = self.snapshot()
+        for k in ("feed",):
+            s[k] = s[k][:40]
+        s["patterns"] = self.s.get("patterns", [])
+        s["brain"] = self.brain.state()
+        s["pc"] = {"name": self.s.get("cloud", {}).get("device_name", ""), "version": "2.0"}
+        return s
+
+    def send_screen_cloud(self, window: str = ""):
+        title = window.strip() or self.agent_title
+
+        def work():
+            try:
+                return grab(title), title
+            except WindowMissing:
+                return grab(""), "Whole screen"
+
+        self.bg(work, lambda r: self.cloud.upload_screen(*r),
+                lambda e: self.cloud.post("feed", "Screenshot failed", e))
+
+    def run_command(self, kind: str, a: dict) -> dict:
+        """A command from the web panel (runs on the engine thread)."""
+        ok = lambda m="Done": {"ok": True, "message": m}  # noqa: E731
+        err = lambda m: {"ok": False, "message": m}  # noqa: E731
+        if kind == "ask":
+            self.ask(str(a.get("text", "")), "panel")
+            return ok("Asked")
+        if kind == "session_start":
+            e = self.start_session(str(a.get("instructions", "")), int(a.get("minutes") or 0), "you via panel")
+            return err(e) if e else ok("Session started")
+        if kind == "session_stop":
+            self.user_stop_auto()
+            return ok("Stopped")
+        if kind == "session_resume":
+            return ok("Resumed") if self.resume_auto() else err("The session isn't paused")
+        if kind == "session_extend":
+            e = self.extend_session(int(a.get("minutes") or 30))
+            return err(e) if e else ok("Extended")
+        if kind == "send":
+            e = self.send_to_agent(str(a.get("text", "")).strip())
+            return err(e) if e else ok(f"Sent to {self.agent}")
+        if kind == "check":
+            self.start_check(force=True)
+            return ok("Checking")
+        if kind == "screen":
+            self.send_screen_cloud(str(a.get("window", "")))
+            return ok("Taking a screenshot")
+        if kind == "open_app":
+            from .apps import open_app
+            self.bg(lambda: open_app(str(a.get("name", ""))),
+                    lambda r: self.cloud.post("feed", ("Opened " if r[0] else "Couldn't open ") + str(a.get("name")), r[1]))
+            return ok("Opening")
+        if kind == "inbox_act":
+            return ok(self.inbox_act(int(a.get("id", 0)), str(a.get("action", "")), a.get("text")))
+        if kind == "alert_ack":
+            n = self.ack_alert(int(a["id"]) if a.get("id") else None)
+            return ok(f"{n} cleared")
+        if kind == "duty_save":
+            raw = dict(a.get("duty") or {})
+            d = self.duty_save({k: raw[k] for k in ("id", "name", "instruction", "window", "app", "mode",
+                                                    "every", "enabled") if k in raw})
+            return ok(d.get("name", "Saved")) if isinstance(d, dict) else err(str(d))
+        if kind == "duty_toggle":
+            self.duty_toggle(str(a.get("id")), bool(a.get("on")))
+            return ok()
+        if kind == "duty_run":
+            self.run_duty(str(a.get("id")))
+            return ok("Running")
+        if kind == "duty_delete":
+            self.duty_delete(str(a.get("id")))
+            return ok("Deleted")
+        if kind == "person_save":
+            self.person_save({"name": a.get("name", ""), "trusted": bool(a.get("trusted")), "note": a.get("note", "")})
+            return ok()
+        if kind == "person_delete":
+            self.person_delete(str(a.get("name", "")))
+            return ok()
+        if kind == "mover":
+            self.set_mover(bool(a.get("on")), "from the web panel")
+            return ok()
+        if kind == "set":
+            self.set_setting(str(a.get("key", "")), a.get("value"))
+            return ok("Saved")
+        return err(f"Unknown command {kind}")
+
+    # ================================================================ looking
+    def _look(self, title: str):
+        """Screenshot plus the exact text UI Automation can read from the window."""
+        img = grab(title)
+        hwnd = find_window(title) if title.strip() else None
+        text = uia.read_window(hwnd)["text"] if hwnd else ""
+        return img, text, hwnd
+
+    def _changed(self, key: str, img, text: str) -> bool:
+        """Did this window change since the last look? Text is exact; the image catches
+        changes the text can't show. Unchanged windows don't need the AI again."""
+        sig = img.convert("L").resize((64, 36)).tobytes()
+        stable = re.sub(r"\d+", "#", text[-3000:])  # ignore timers and counters
+        th = hashlib.sha1(stable.encode("utf-8", "ignore")).hexdigest() if len(text) > 40 else ""
+        prev = self.seen.get(key)
+        self.seen[key] = {**(prev or {}), "sig": sig, "th": th}
+        if not prev:
+            return True
+        diff = sum(abs(a - b) for a, b in zip(sig, prev["sig"])) / len(sig)
+        if th and prev.get("th"):
+            return th != prev["th"] or diff > 6
+        return diff > 1.5
+
+    def _count(self, used_ai: bool):
+        today = time.strftime("%Y-%m-%d")
+        if self.stats["day"] != today:
+            self.stats = {"day": today, "calls": 0, "skipped": 0}
+        self.stats["calls" if used_ai else "skipped"] += 1
+
+    def _full_reply(self, hwnd) -> str:
+        if not hwnd or not self.s.get("read_full_replies", True):
+            return ""
+        return uia.copy_last(hwnd)[-6000:]
 
     def event(self, text: str, kind: str = "info", detail: str = ""):
         self.feed.appendleft({"t": time.time(), "hm": _now_hm(), "text": text,
@@ -162,6 +320,8 @@ class Engine:
             if (d.get("enabled") and d["id"] not in self.duty_running
                     and now >= d.get("last_run", 0) + max(1, int(d.get("every", 5))) * 60):
                 self.run_duty(d["id"])
+        self._alert_tick(now)
+        self._session_tick(now)
         if self._panel_due and now >= self._panel_due:
             self._panel_due = 0
             self._edit_panel()
@@ -194,11 +354,22 @@ class Engine:
                       "checking": self.checking, "next_check": next_check},
             "settings": {k: self.s.get(k) for k in (
                 "move_minutes", "watch_enabled", "watch_minutes", "stop_mover_when_done",
-                "hermes_title", "agent_name", "report_time", "auto_max_steps")},
+                "hermes_title", "agent_name", "report_time", "auto_max_steps", "read_full_replies",
+                "alerts_enabled", "alert_only_away", "alert_keywords", "alert_trusted", "alert_repeats",
+                "session_minutes", "session_permissions", "report_every")},
+            "cloud": self.cloud.info() if getattr(self, "cloud", None) else {},
+            "chat": self.s.get("chat", [])[-30:],
+            "brain": self.brain.state() if getattr(self, "brain", None) else {},
             "mover": {"on": self.mover_on, "detail": self.mover_detail, "moves": self.moves,
                       "idle": int(idle_seconds())},
             "auto": None if not self.auto else {
-                k: self.auto[k] for k in ("goal", "steps", "limit", "paused", "source", "reason")},
+                k: self.auto.get(k) for k in ("goal", "steps", "limit", "paused", "source", "reason",
+                                              "minutes", "started_at", "until", "tasks_done",
+                                              "last_action", "last_message")},
+            "session": None if not self.auto else {
+                "instructions": self.auto["goal"], "report_every": int(self.s.get("report_every", 15)),
+                **{k: self.auto.get(k) for k in ("minutes", "started_at", "until", "steps", "tasks_done",
+                                                 "paused", "reason", "last_action", "last_message")}},
             "deciding": self.deciding,
             "queue": [{"goal": w["goal"], "source": w.get("source", "")} for w in self.work_queue],
             "inbox": sorted(self.inbox.values(), key=lambda i: -i["id"]),
@@ -209,19 +380,28 @@ class Engine:
                          "has_token": bool(self.tg_token), "bot": self.tg_bot_name},
             "ai": {"id": prov.id, "name": prov.name},
             "drafting": self.drafting,
+            "ai_stats": {"calls": self.stats["calls"], "skipped": self.stats["skipped"]},
+            "alerts": sorted(({k: a[k] for k in ("id", "title", "app", "text", "hm", "sent")}
+                              for a in self.alerts.values()), key=lambda a: -a["id"]),
         }
 
     # ================================================================ settings
     def set_setting(self, key: str, value):
-        ints = {"move_minutes": (1, 240), "watch_minutes": (1, 240), "auto_max_steps": (1, 200)}
+        ints = {"move_minutes": (1, 240), "watch_minutes": (1, 240), "auto_max_steps": (1, 200),
+                "alert_repeats": (1, 10), "session_minutes": (0, 1440), "report_every": (5, 240)}
         if key in ints:
             lo, hi = ints[key]
             try:
                 value = min(hi, max(lo, int(value)))
             except (TypeError, ValueError):
                 return
-        elif key in ("watch_enabled", "stop_mover_when_done"):
+        elif key in ("watch_enabled", "stop_mover_when_done", "read_full_replies", "alerts_enabled",
+                     "alert_only_away", "alert_trusted"):
             value = bool(value)
+        elif key == "session_permissions":
+            value = str(value).strip()[:1500]
+        elif key == "alert_keywords":
+            value = ", ".join(w.strip() for w in str(value).split(",") if w.strip())[:500]
         elif key in ("hermes_title", "agent_name"):
             value = str(value).strip() or "Hermes"
         elif key == "report_time":
@@ -269,20 +449,31 @@ class Engine:
     def auto_active(self) -> bool:
         return bool(self.auto) and not self.auto["paused"]
 
-    def start_check(self, reply: bool = False):
+    def start_check(self, reply: bool = False, force: bool = False):
         if reply:
             self.reply_after_check = True
         if self.checking:
             return
         self.checking = True
-        title, agent = self.agent_title, self.agent
+        title, agent, last = self.agent_title, self.agent, self.last_result
 
         def work():
             try:
-                img = grab(title)
+                img, text, _ = self._look(title)
             except WindowMissing as e:
                 return {"status": "not_visible", "summary": str(e)}
-            r = self.ai.ask_json(P.STATUS_PROMPT.format(agent=agent), img, "fast")
+            changed = self._changed("agent", img, text)
+            if changed:
+                self.screen_version += 1
+            fresh = time.time() - self.seen["agent"].get("ai_at", 0) < MAX_STATUS_REUSE
+            if (not changed and not force and fresh and last
+                    and last.get("status") in P.VALID_STATUSES):
+                self._count(False)
+                return {"status": last["status"], "summary": last["summary"], "skipped": True}
+            self._count(True)
+            self.seen["agent"]["ai_at"] = time.time()
+            r = self.ai.ask_json(P.with_text(P.STATUS_PROMPT.format(agent=agent), text, 3000),
+                                 img, "fast")
             if r.get("status") not in P.VALID_STATUSES:
                 return {"status": "error", "summary": f"Unexpected answer: {r}"[:150]}
             return {"status": r["status"], "summary": str(r.get("summary", ""))[:160]}
@@ -323,7 +514,8 @@ class Engine:
             alerted = True
         if self.reply_after_check and not alerted:
             self.reply(f"<b>{esc(self.agent)}: {STATUS_LABELS.get(status, status)}</b>\n"
-                       f"<blockquote>{esc(summary)}</blockquote>\n<i>Checked at {r['at']}</i>",
+                       f"<blockquote>{esc(summary)}</blockquote>\n<i>Checked at {r['at']}"
+                       f"{', no change on screen' if r.get('skipped') else ''}</i>",
                        inline_buttons(("Screen", "/screen"), ("Check again", "/check")))
         self.reply_after_check = False
         if status != "error":
@@ -331,7 +523,6 @@ class Engine:
         self.update_panel()
 
     def _alert(self, status: str, summary: str, mover_stopped: bool = False):
-        winsound.MessageBeep(winsound.MB_ICONASTERISK)
         self.notify_ui("alert", {"status": status, "summary": summary})
         if status == "waiting":
             text = (f"<b>{esc(self.agent)} needs your input</b>\n<blockquote>{esc(summary)}</blockquote>\n"
@@ -387,9 +578,12 @@ class Engine:
         agent, title = self.agent, self.agent_title
 
         def work():
-            img = grab(title)
-            r = self.ai.ask_json(P.DRAFT_PROMPT.format(agent=agent, instruction=instruction),
-                                 img, "smart")
+            img, text, hwnd = self._look(title)
+            prompt = P.with_text(P.DRAFT_PROMPT.format(agent=agent, instruction=instruction), text)
+            prompt = P.with_text(prompt, self._full_reply(hwnd), 6000,
+                                 f"{agent}'s full last reply, copied with its Copy button")
+            self._count(True)
+            r = self.ai.ask_json(prompt, img, "smart")
             msg = str(r.get("message", "")).strip()
             if not msg:
                 raise AIError("The AI returned an empty draft")
@@ -409,19 +603,34 @@ class Engine:
         self.reply("<i>The AI is reading the agent and writing a draft...</i>")
         self.bg(work, done, fail)
 
-    # ================================================================ autopilot
-    def start_auto(self, goal: str, source: str = "", first_message: str = ""):
+    # ================================================================ work sessions (autopilot)
+    def start_session(self, instructions: str, minutes: int | None = None, source: str = "you") -> str:
+        """A work session: keep driving the agent along standing instructions for `minutes`
+        (0 = until the instructions are done). Returns "" or an error."""
+        if self.auto:
+            return "A work session is already running. Stop it first."
+        self.start_auto(instructions, source=source, minutes=minutes)
+        return "" if self.auto else "Couldn't start the session"
+
+    def start_auto(self, goal: str, source: str = "", first_message: str = "", minutes: int | None = None):
         goal = goal.strip()
         if not goal:
             return
         if self.auto:
-            self.event("Autopilot is already running", "error")
+            self.event("A work session is already running", "error")
             return
+        if minutes is None:
+            minutes = int(self.s.get("session_minutes", 60)) if not first_message else 0
+        minutes = max(0, min(24 * 60, int(minutes)))
+        now = time.time()
         self.auto = {"goal": goal, "steps": 0, "history": [], "paused": False, "source": source,
-                     "limit": int(self.s.get("auto_max_steps", 20)), "reason": ""}
-        self.log.write("auto_start", goal, source=source)
-        self.event("Autopilot started", "auto", goal)
-        self.auto_failures = 0
+                     "limit": max(int(self.s.get("auto_max_steps", 20)), minutes * 2),
+                     "reason": "", "minutes": minutes, "started_at": now,
+                     "until": now + minutes * 60 if minutes else 0, "tasks_done": 0,
+                     "last_action": "Starting", "last_message": "", "failures": 0,
+                     "decide_failures": 0, "next_report": now + self._report_every()}
+        self.log.write("auto_start", goal, source=source, minutes=minutes)
+        self.event("Work session started", "auto", goal)
         self.last_status = None
         if first_message:
             err = self.send_to_agent(first_message, who="ai")
@@ -430,30 +639,51 @@ class Engine:
                 return
             self.auto["steps"] = 1
             self.auto["history"].append(f"AI: {first_message}")
+            self.auto["last_message"] = first_message
             self.log.write("auto_send", first_message, reason="start of task")
-            self.next_check_at = time.time() + 60
+            self.next_check_at = time.time() + 45
         else:
             self.next_check_at = time.time()
+        length = f"for {minutes} min" if minutes else "until the work is done"
         src = f"\n<i>From {esc(source)}</i>" if source else ""
-        self.reply(f"<b>Autopilot on</b>{src}\n<blockquote>{esc(goal)}</blockquote>\n"
-                   f"The AI checks {esc(self.agent)} every {AUTO_CHECK_SECONDS // 60} min and "
-                   "replies only within this goal. It stops and asks you before pushing, "
-                   f"deploying, deleting, or anything outside the goal. Limit: {self.auto['limit']} "
-                   "messages.", inline_buttons(("Stop autopilot", "/stop")))
+        self.reply(f"<b>Work session started</b> ({length}){src}\n<blockquote>{esc(goal)}</blockquote>\n"
+                   f"The AI drives {esc(self.agent)}, approves what you allowed, and asks you only "
+                   f"for anything else. Progress every {self._report_every() // 60} min.",
+                   inline_buttons(("Stop session", "/stop")))
         self.update_panel()
 
-    def stop_auto(self, heading: str = "Autopilot stopped", detail: str = "") -> str:
+    def _report_every(self) -> int:
+        return max(5, int(self.s.get("report_every", 15))) * 60
+
+    def extend_session(self, minutes: int) -> str:
+        if not self.auto:
+            return "No work session is running"
+        minutes = max(1, int(minutes))
+        base = max(self.auto["until"] or time.time(), time.time())
+        self.auto["until"] = base + minutes * 60
+        self.auto["minutes"] = int((self.auto["until"] - self.auto["started_at"]) / 60)
+        self.auto["limit"] += minutes * 2
+        self.event(f"Work session extended by {minutes} min", "auto")
+        if self.auto["paused"] and "time is up" in self.auto["reason"].lower():
+            self.resume_auto()
+        self.update_panel()
+        return ""
+
+    def stop_auto(self, heading: str = "Work session stopped", detail: str = "") -> str:
         if not self.auto:
             return ""
-        steps = self.auto["steps"]
-        result = "Finished" if heading == "Autopilot finished" else "Stopped by you"
+        a = self.auto
+        mins = int((time.time() - a["started_at"]) / 60)
+        result = "Finished" if "finished" in heading.lower() else "Stopped"
         self.log.write("auto_end", f"{result}. {detail}".strip(), result=result)
         self.event(heading, "auto", detail)
+        self._close_session_items()
         self.auto = None
         text = f"<b>{heading}</b>"
         if detail:
             text += f"\n<blockquote>{esc(detail)}</blockquote>"
-        text += f"\n<i>{steps} message{'s' if steps != 1 else ''} sent to {esc(self.agent)}.</i>"
+        text += (f"\n<i>{mins} min, {a['steps']} message{'s' if a['steps'] != 1 else ''} to "
+                 f"{esc(self.agent)}, {a['tasks_done']} task{'s' if a['tasks_done'] != 1 else ''} done.</i>")
         self.update_panel()
         return text
 
@@ -465,51 +695,115 @@ class Engine:
         if not self.auto or not self.auto["paused"]:
             return False
         if self.auto["steps"] >= self.auto["limit"]:
-            self.auto["limit"] += int(self.s.get("auto_max_steps", 20))
-        self.auto["paused"] = False
-        self.auto["reason"] = ""
-        self.auto_failures = 0
+            self.auto["limit"] += max(20, int(self.s.get("auto_max_steps", 20)))
+        self.auto.update(paused=False, reason="", failures=0, decide_failures=0)
+        self.auto.pop("decided_version", None)
+        self._close_session_items()
         self.next_check_at = time.time()
         self.log.write("auto_resume")
-        self.event("Autopilot resumed", "auto")
+        self.event("Work session resumed", "auto")
         self.update_panel()
         return True
 
-    def pause_auto(self, reason: str):
-        self.auto["paused"] = True
-        self.auto["reason"] = reason
+    def pause_auto(self, reason: str, question: str = ""):
+        a = self.auto
+        a["paused"] = True
+        a["reason"] = reason
+        a["last_action"] = "Needs you"
         self.log.write("auto_pause", reason)
-        self.event("Autopilot paused: needs you", "attention", reason)
-        winsound.MessageBeep(winsound.MB_ICONASTERISK)
+        self.event("Work session paused: needs you", "attention", reason)
         self.notify_ui("alert", {"status": "paused", "summary": reason})
-        self.reply(f"<b>Autopilot paused: needs you</b>\n<blockquote>{esc(reason)}</blockquote>\n"
-                   f"Reply to {esc(self.agent)} yourself (type a message here), then tap Resume.",
-                   inline_rows([("Screen", "/screen")],
-                               [("Resume", "/resume"), ("Stop autopilot", "/stop")]), loud=True)
+        if question:  # a yes/no the user can answer with one tap
+            self._close_session_items()
+            self.add_inbox("session", question, reason,
+                           [("allow", "Yes, allow"), ("deny", "No"), ("stop_session", "Stop session")],
+                           {"question": question})
+        else:
+            self.reply(f"<b>Work session paused: needs you</b>\n<blockquote>{esc(reason)}</blockquote>\n"
+                       f"Reply to {esc(self.agent)} (type a message here or in the panel), then Resume.",
+                       inline_rows([("Screen", "/screen")],
+                                   [("Resume", "/resume"), ("Stop session", "/stop")]), loud=True)
         self.update_panel()
 
+    def _close_session_items(self):
+        for item in [i for i in self.inbox.values() if i["kind"] == "session"]:
+            self.inbox.pop(item["id"], None)
+
+    def _session_tick(self, now: float):
+        a = self.auto
+        if not a:
+            return
+        if now >= a["next_report"]:
+            a["next_report"] = now + self._report_every()
+            if not a["paused"]:
+                self._session_report()
+        if a["until"] and now >= a["until"] + 30 * 60 and not a["paused"]:
+            # time is up and the last task never wrapped up: stop for real
+            self.reply(self.stop_auto("Work session finished", "Time is up."), loud=True)
+            self._session_over_mover()
+
+    def _session_report(self):
+        a = self.auto
+        mins = int((time.time() - a["started_at"]) / 60)
+        total = f"/{a['minutes']}" if a["minutes"] else ""
+        now_doing = (self.last_result or {}).get("summary", "")
+        body = (f"{mins}{total} min, {a['steps']} messages, {a['tasks_done']} tasks done.\n"
+                f"Now: {now_doing or a['last_action']}")
+        self.cloud.post("progress", "Work session progress", body,
+                        {"steps": a["steps"], "tasks_done": a["tasks_done"], "minutes": mins})
+        self.reply(f"<b>Work session progress</b>\n<blockquote>{esc(body)}</blockquote>", cloud=False)
+
+    def _session_over_mover(self):
+        if self.s.get("stop_mover_when_done") and self.mover_on:
+            self.set_mover(False, "automatically, the work session finished")
+
     def _auto_on_result(self, status: str, summary: str):
+        a = self.auto
         if status == "working":
-            self.auto_failures = 0
+            a["failures"] = 0
+            a["last_action"] = f"{self.agent} is working"
             return
         if status in ("not_visible", "error"):
-            self.auto_failures += 1
-            if self.auto_failures >= 3:
-                self.pause_auto(f"Can't read {self.agent} 3 times in a row: {summary}")
+            a["failures"] += 1
+            a["last_action"] = f"Can't read {self.agent}, retrying"
+            if a["failures"] >= 10:  # about 10 minutes of not being able to see the agent
+                self.pause_auto(f"Can't read {self.agent} for about 10 minutes: {summary}")
             return
-        self.auto_failures = 0
+        a["failures"] = 0
         if self.deciding:
             return
+        if a.get("decided_version") == self.screen_version:
+            return  # nothing on screen changed since the last decision
+        a["decided_version"] = self.screen_version
         self.deciding = True
-        auto, agent, title = self.auto, self.agent, self.agent_title
-        hist = "\n".join(f"{i}. {h}" for i, h in enumerate(auto["history"][-12:], 1)) or "(none yet)"
-        names = [auto["source"].split(" via ")[0]] if auto.get("source") else []
-        context = self.mem.context_for(names, auto["goal"], limit=15)
+        a["last_action"] = "Deciding the next step"
+        agent, title = self.agent, self.agent_title
+        hist = "\n".join(f"{i}. {h}" for i, h in enumerate(a["history"][-14:], 1)) or "(none yet)"
+        names = [a["source"].split(" via ")[0]] if a.get("source") else []
+        context = self.mem.context_for(names, a["goal"], limit=15)
+        if self.s.get("patterns"):
+            context += "\nHabits: " + "; ".join(self.s["patterns"][:6])
+        now = time.time()
+        elapsed = int((now - a["started_at"]) / 60)
+        if a["until"]:
+            left = int((a["until"] - now) / 60)
+            time_left = (f", {left} min left of {a['minutes']}" if left > 0 else
+                         ", TIME IS UP: don't start new tasks; let the current one finish, then choose done")
+            done_rule = (" - and only once there is truly nothing left in the instructions; while time "
+                         "remains, start the next task instead" if left > 0 else "")
+        else:
+            time_left, done_rule = ", no time limit (run until the instructions are complete)", ""
+        prompt_args = dict(agent=agent, instructions=a["goal"], elapsed=elapsed, time_left=time_left,
+                           tasks_done=a["tasks_done"], context=context, history=hist, done_rule=done_rule,
+                           permissions=self.s.get("session_permissions") or P.DEFAULT_PERMISSIONS)
 
         def work():
-            img = grab(title)
-            r = self.ai.ask_json(P.DECIDE_PROMPT.format(agent=agent, goal=auto["goal"],
-                                                        history=hist, context=context), img, "smart")
+            img, text, hwnd = self._look(title)
+            prompt = P.with_text(P.SESSION_PROMPT.format(**prompt_args), text)
+            prompt = P.with_text(prompt, self._full_reply(hwnd), 6000,
+                                 f"{agent}'s full last reply, copied with its Copy button")
+            self._count(True)
+            r = self.ai.ask_json(prompt, img, "smart")
             action = r.get("action")
             if action not in ("send", "done", "escalate", "wait"):
                 raise AIError(f"Unexpected answer: {r}"[:150])
@@ -517,12 +811,19 @@ class Engine:
             if action == "send" and not msg:
                 raise AIError("The AI chose to send but wrote no message")
             return {"action": action, "message": msg, "reason": str(r.get("reason", ""))[:200],
-                    "outcome": str(r.get("outcome", ""))[:300]}
+                    "outcome": str(r.get("outcome", ""))[:300], "task_done": bool(r.get("task_done")),
+                    "question": str(r.get("question", ""))[:200]}
 
         def fail(e):
             self.deciding = False
-            if self.auto_active():
-                self.pause_auto(f"The AI couldn't decide the next step: {e}")
+            if not self.auto_active():
+                return
+            self.auto["decide_failures"] += 1
+            self.auto.pop("decided_version", None)  # try again on the next check
+            self.auto["last_action"] = "AI error, retrying"
+            self.next_check_at = time.time() + 60
+            if self.auto["decide_failures"] >= 5:
+                self.pause_auto(f"The AI failed 5 times in a row: {e}")
 
         self.bg(work, self._on_decision, fail)
 
@@ -530,40 +831,49 @@ class Engine:
         self.deciding = False
         if not self.auto_active():
             return
+        a = self.auto
+        a["decide_failures"] = 0
         action, message, reason = d["action"], d["message"], d["reason"]
+        if d.get("task_done"):
+            a["tasks_done"] += 1
+            if d.get("outcome"):
+                self.event("Task done", "done", d["outcome"])
+                self.cloud.post("progress", "Task done", d["outcome"], {"tasks_done": a["tasks_done"]})
         if action == "wait":
+            a["last_action"] = f"{self.agent} is working"
             self.next_check_at = time.time() + 60
         elif action == "escalate":
-            self.pause_auto(reason)
+            self.pause_auto(reason, d.get("question") or "")
         elif action == "done":
-            auto = self.auto
-            text = self.stop_auto("Autopilot finished", d.get("outcome") or reason)
+            auto = a
+            text = self.stop_auto("Work session finished", d.get("outcome") or reason)
             self._task_finished(auto, d.get("outcome") or reason)
             if self.work_queue:
                 self.next_check_at = time.time()
-            elif self.s.get("stop_mover_when_done") and self.mover_on:
-                self.set_mover(False, "automatically, autopilot finished")
-                text += "\nMouse mover stopped."
-            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            else:
+                self._session_over_mover()
             self.reply(text, inline_buttons(("Screen", "/screen")), loud=True)
         elif action == "send":
-            limit = self.auto["limit"]
-            if self.auto["steps"] >= limit:
-                self.pause_auto(f"Reached the limit of {limit} messages. Check the work, "
-                                "then Resume to allow more.")
+            if a["steps"] >= a["limit"]:
+                self.pause_auto(f"Sent {a['limit']} messages. Check the work, then Resume to allow more.")
                 return
             err = self.send_to_agent(message, who="ai")
             if err:
-                self.pause_auto(f"Couldn't type into {self.agent}: {err}")
+                a["failures"] += 1
+                a["last_action"] = f"Couldn't type, retrying: {err}"
+                a.pop("decided_version", None)
+                self.next_check_at = time.time() + 60
+                if a["failures"] >= 5:
+                    self.pause_auto(f"Couldn't type into {self.agent}: {err}")
                 return
-            self.auto["steps"] += 1
-            self.auto["history"].append(f"AI: {message}")
+            a["steps"] += 1
+            a["history"].append(f"AI: {message}")
+            a["last_message"] = message
+            a["last_action"] = reason or "Sent the next step"
             self.log.write("auto_send", message, reason=reason)
             self.event(f"AI -> {self.agent}", "auto", message)
-            self.next_check_at = time.time() + 60
-            self.reply(f"<b>Autopilot sent</b>  ({self.auto['steps']}/{limit})\n"
-                       f"<blockquote>{esc(message)}</blockquote>\n<i>{esc(reason)}</i>",
-                       inline_buttons(("Screen", "/screen"), ("Stop autopilot", "/stop")))
+            self.next_check_at = time.time() + 45
+            self.cloud.post("feed", f"AI -> {self.agent}", message, {"kind": "auto", "reason": reason})
             self.update_panel()
 
     # ================================================================ work queue
@@ -650,12 +960,16 @@ class Engine:
         agent = self.agent
 
         def work():
-            img = grab(d["window"])
+            img, text, _ = self._look(d["window"])
+            if not self._changed(f"duty:{duty_id}", img, text) and d.get("baseline"):
+                self._count(False)
+                return img, None  # same screen as last time: nothing new to read
+            self._count(True)
             if d["mode"] == "general":
-                return img, self.ai.ask_json(P.GENERAL_DUTY_PROMPT.format(
-                    where=where, instruction=d["instruction"], agent=agent), img, "smart")
-            return img, self.ai.ask_json(P.READ_MESSAGES_PROMPT.format(
-                where=where, instruction=d["instruction"]), img, "smart")
+                return img, self.ai.ask_json(P.with_text(P.GENERAL_DUTY_PROMPT.format(
+                    where=where, instruction=d["instruction"], agent=agent), text), img, "smart")
+            return img, self.ai.ask_json(P.with_text(P.READ_MESSAGES_PROMPT.format(
+                where=where, instruction=d["instruction"]), text, 6000), img, "smart")
 
         def fail(e):
             self.duty_running.discard(duty_id)
@@ -670,6 +984,10 @@ class Engine:
         d = self._duty(duty_id)
         if not d:
             return
+        if r is None:
+            d["last_note"] = f"No change since {time.strftime('%H:%M', time.localtime(d.get('changed_at', time.time())))}"
+            return
+        d["changed_at"] = time.time()
         d["last_note"] = str(r.get("note", ""))[:160]
         self.log.write("duty", f"{d['name']}: {d['last_note']}")
         if d["mode"] == "general":
@@ -815,8 +1133,6 @@ class Engine:
         self.inbox[iid] = item
         self.log.write("inbox", f"{title}: {body[:200]}")
         self.event(title, "attention", body[:200])
-        if loud:
-            winsound.MessageBeep(winsound.MB_ICONASTERISK)
         self.notify_ui("inbox", item)
         self._send_inbox_item(item, loud)
         self.update_panel()
@@ -850,6 +1166,47 @@ class Engine:
         if action == "dismiss":
             self._close_item(item, "Dismissed")
             return "Dismissed"
+        if item["kind"] == "session":
+            if action == "stop_session":
+                self.inbox.pop(item["id"], None)
+                self.user_stop_auto()
+                return "Session stopped"
+            if action in ("allow", "deny"):
+                msg = ("Yes, go ahead." if action == "allow" else
+                       "No, don't do that. Skip it and continue with the rest of the work.")
+                err = self.send_to_agent(msg, who="ai")
+                if err:
+                    item["error"] = err
+                    return err
+                if self.auto:
+                    self.auto["history"].append(f"User ({'allowed' if action == 'allow' else 'refused'}): "
+                                                f"{dt.get('question', '')}")
+                self.inbox.pop(item["id"], None)
+                self.resume_auto()
+                return "Allowed" if action == "allow" else "Refused"
+        if action == "press" and item["kind"] == "press":
+            from .uia import press
+            hwnd = find_window(dt.get("window", ""))
+            if not hwnd:
+                return "That window is closed now"
+            ok, info = press(hwnd, dt.get("button", ""))
+            if not ok:
+                item["error"] = info
+                return info
+            self._close_item(item, f"Pressed {info}")
+            return f"Pressed {info}"
+        if action == "type" and item["kind"] == "type":
+            e = type_into_window(dt.get("window", ""), item["body"])
+            if e:
+                item["error"] = e
+                return e
+            self.log.write("reply_sent", f"typed into {dt.get('window')}: {item['body'][:200]}")
+            self._close_item(item, f"Typed into {dt.get('window')}")
+            return "Typed"
+        if action == "create_duty" and item["kind"] == "suggest":
+            d = self.duty_save({**(dt.get("duty") or {}), "enabled": True})
+            self._close_item(item, "Duty created")
+            return f"Duty created: {d.get('name', '') if isinstance(d, dict) else ''}"
         if action == "send" and item["kind"] == "draft":
             err = self.send_to_agent(item["body"])
             if err:
@@ -939,7 +1296,13 @@ class Engine:
             self.persist()
 
     # ================================================================ Telegram
-    def reply(self, html_text: str, markup: dict | None = None, loud: bool = False):
+    def reply(self, html_text: str, markup: dict | None = None, loud: bool = False, cloud: bool = True):
+        """Tell the user: web panel (if linked) and Telegram (if connected)."""
+        if cloud and getattr(self, "cloud", None):
+            plain = _html.unescape(re.sub(r"<[^>]+>", "", html_text)).strip()
+            title, _, body = plain.partition("\n")
+            self.cloud.post("alert" if loud else "feed", title.strip(), body.strip(),
+                            {"loud": loud})
         token, chat = self.tg_token, self.s.get("telegram_chat_id")
         if not (token and chat):
             return
@@ -1207,7 +1570,7 @@ class Engine:
             self.notify("<b>Mouse mover off</b>", "Mouse mover off")
         elif cmd == "/check":
             self.notify("<i>Checking...</i>", "Checking...")
-            self.start_check(reply=not self.cb_id)
+            self.start_check(reply=not self.cb_id, force=True)
         elif cmd == "/watchon":
             self.set_setting("watch_enabled", True)
             self.reply_after_check = not self.cb_id
@@ -1223,7 +1586,12 @@ class Engine:
                 self.reply("<b>Usage</b>\n<code>/send your exact text</code>")
         elif cmd == "/ask":
             if not arg:
-                self.reply("<b>Usage</b>\nJust type what you want the agent told.")
+                self.reply("<b>Usage</b>\nJust type what you want.")
+            else:
+                self.brain.ask(arg, "telegram")
+        elif cmd == "/draft":
+            if not arg:
+                self.reply("<b>Usage</b>\n<code>/draft what the agent should be told</code>")
             elif self.drafting:
                 self.reply("<i>A draft is already being written.</i>")
             else:
@@ -1235,7 +1603,11 @@ class Engine:
                 self.reply(f"<b>Autopilot is already running</b>\n<blockquote>{esc(self.auto['goal'])}"
                            "</blockquote>\nStop it first.", inline_buttons(("Stop autopilot", "/stop")))
             else:
-                self.start_auto(arg, source="you")
+                m = re.match(r"(\d+)\s*(?:m|min|mins|minutes)?\s+(.+)", arg, re.S)
+                if m:
+                    self.start_session(m.group(2), int(m.group(1)), "you via Telegram")
+                else:
+                    self.start_session(arg, None, "you via Telegram")
         elif cmd == "/stop":
             self._clear_buttons(button_msg)
             if not self.auto:
@@ -1250,6 +1622,10 @@ class Engine:
                             "Autopilot resumed", inline_buttons(("Stop autopilot", "/stop")))
             else:
                 self.notify("Autopilot isn't paused.", "Autopilot isn't paused")
+        elif cmd == "/ack":
+            self._clear_buttons(button_msg)
+            n = self.ack_alert(int(arg)) if arg.isdigit() else self.ack_alert()
+            self.notify("<b>Alert cleared</b>" if n else "No active alert.", "Got it" if n else "No active alert")
         elif cmd == "/inbox":
             if not self.inbox:
                 self.notify("<b>Inbox empty</b>\nNothing is waiting for you.", "Inbox empty")
@@ -1307,6 +1683,95 @@ class Engine:
             self.notify("That draft is no longer active.", "No longer active")
         else:
             self.reply("Unknown command. Send /help to see what you can do.")
+
+    # ================================================================ emergency alerts
+    def _alert_loop(self):
+        """Watch for call pop-ups and notifications (UI Automation, no AI, no screenshots)."""
+        while not self.stopped:
+            time.sleep(ALERT_SCAN_SECONDS)
+            if not self.s.get("alerts_enabled", True):
+                continue
+            try:
+                found = uia.scan_alerts()
+            except Exception:  # noqa: BLE001
+                continue
+            now = time.time()
+            for a in found:
+                key = f"{a['app']}|{a['text']}"
+                if now - self._alert_seen.get(key, 0) < 600:
+                    continue  # the same pop-up is still on screen
+                self._alert_seen[key] = now
+                self.do(self._on_os_alert, a)
+            if len(self._alert_seen) > 300:
+                self._alert_seen = {k: v for k, v in self._alert_seen.items() if now - v < 600}
+
+    def _alert_reason(self, a: dict) -> str:
+        """Why this notification is urgent, or "" if it isn't."""
+        if a["kind"] in ("call", "meeting"):
+            return ALERT_LABELS[a["kind"]]
+        low = a["text"].lower()
+        words = [w.strip() for w in self.s.get("alert_keywords", "").split(",") if w.strip()]
+        hit = next((w for w in words if w.lower() in low), None)
+        if hit:
+            return f'Urgent message ("{hit}")'
+        sender = a["text"].split(",")[0] if "," in a["text"] else ""
+        p = self.person(sender) if sender else None
+        if p and p.get("trusted") and self.s.get("alert_trusted", True):
+            return f"Message from {sender}"
+        return ""
+
+    def _on_os_alert(self, a: dict, test: bool = False):
+        if "notouch" in a["app"].lower() and not test:
+            return
+        reason = self._alert_reason(a)
+        if not reason:
+            return
+        idle = idle_seconds()
+        self.log.write("alert", f"{reason} - {a['app']}: {a['text']}", alert=a["kind"])
+        self.event(reason, "emergency", f"{a['app']}: {a['text']}")
+        if self.s.get("alert_only_away", True) and idle < 60 and not test:
+            return  # you're at the PC and can see it yourself
+        aid = next(self.ids)
+        self.alerts[aid] = {"id": aid, "title": reason, "app": a["app"], "text": a["text"],
+                            "hm": _now_hm(), "sent": 0, "next": 0, "kind": a["kind"], "test": test, "away": idle >= 60}
+        self.notify_ui("emergency", self.alerts[aid])
+        self._alert_tick(time.time())
+
+    def _alert_tick(self, now: float):
+        if not self.alerts:
+            return
+        if idle_seconds() < 15:  # you're back at the PC
+            for aid in [k for k, a in self.alerts.items() if a.get("away") and not a.get("test")]:
+                self.ack_alert(aid, quiet=True)
+        repeats = int(self.s.get("alert_repeats", 3))
+        for a in list(self.alerts.values()):
+            reps = 1 if a.get("test") else repeats
+            if now < a["next"]:
+                continue
+            if a["sent"] >= reps:
+                self.alerts.pop(a["id"], None)
+                continue
+            a["sent"] += 1
+            a["next"] = now + (20 if a["kind"] == "call" else 45)
+            head = a["title"] if a["sent"] == 1 else f"Still waiting: {a['title']}"
+            mins = int(idle_seconds() // 60)
+            self.reply(f"<b>{esc(head.upper() if a['kind'] == 'call' else head)}</b>  {esc(a['app'])}\n"
+                       f"<blockquote>{esc(a['text'])}</blockquote>\n"
+                       + ("<i>This is a test alert.</i>" if a.get("test") else f"<i>Your PC has been idle for {mins} min. ({a['sent']}/{repeats})</i>"),
+                       inline_buttons(("Got it", f"/ack {a['id']}")), loud=True)
+
+    def ack_alert(self, aid: int | None = None, quiet: bool = False) -> int:
+        ids = [aid] if aid else list(self.alerts)
+        n = 0
+        for i in ids:
+            if self.alerts.pop(i, None):
+                n += 1
+        if n and not quiet:
+            self.event("Alert cleared", "done")
+        return n
+
+    def test_alert(self):
+        self._on_os_alert({"app": "NoTouch test", "text": "Alex Kim, Incoming call", "kind": "call"}, test=True)
 
     def open_logs(self):
         LOG_DIR.mkdir(parents=True, exist_ok=True)

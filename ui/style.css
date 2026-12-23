@@ -262,3 +262,15 @@ select.field { appearance: none; }
   color: #fff; padding: 10px 18px; border-radius: 22px; font-weight: 500; opacity: 0; pointer-events: none;
   transition: all .25s cubic-bezier(.2,.9,.3,1.2); z-index: 60; max-width: 70vw; text-align: center; backdrop-filter: blur(20px); }
 .toast.show { opacity: 1; transform: translateX(-50%); }
+
+.cell-input.wide { width: 340px; text-align: left; }
+.k-emergency .feed-dot { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 25%, transparent); }
+.emergency { display: flex; align-items: center; gap: 14px; background: var(--red); color: #fff; border-radius: 16px;
+  padding: 14px 18px; margin: 6px 0 12px; box-shadow: 0 8px 26px color-mix(in srgb, var(--red) 40%, transparent); animation: rise .25s; }
+.emergency .ring { width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.2); display: grid; place-items: center; flex: none; animation: ring 1.2s infinite; }
+.emergency .ring svg { width: 20px; height: 20px; fill: #fff; }
+.emergency .e-title { font-weight: 700; font-size: 15px; }
+.emergency .e-text { opacity: .92; font-size: 13px; }
+.emergency .btn { background: #fff; color: var(--red); margin-left: auto; }
+@keyframes ring { 0%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(-14deg); } 20%, 40% { transform: rotate(14deg); } 50% { transform: rotate(0); } }
+.saved { opacity: .85; }

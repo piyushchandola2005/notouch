@@ -21,6 +21,7 @@ const ICON = {
   mouse: '<path d="M12 2a6 6 0 0 0-6 6v8a6 6 0 0 0 12 0V8a6 6 0 0 0-6-6zm-1 2.1V10H8V8a4 4 0 0 1 3-3.9z"/>',
   auto: '<path d="M8 5v14l11-7z"/>',
   chat: '<path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2z"/>',
+  bell: '<path d="M12 2a6 6 0 0 0-6 6v4l-2 3v1h16v-1l-2-3V8a6 6 0 0 0-6-6zm0 20a2.5 2.5 0 0 0 2.4-2H9.6a2.5 2.5 0 0 0 2.4 2z"/>',
   eye: '<path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24">${ICON[name] || ""}</svg>`;
@@ -80,8 +81,8 @@ function render() {
   const n = S.inbox.length;
   const b = $("#badge-inbox"); b.hidden = !n; b.textContent = n;
   const active = (S.duties || []).filter((d) => d.enabled).length;
-  $("#brand-sub").textContent = S.auto ? (S.auto.paused ? "Autopilot paused" : "Autopilot running") : `${active} dut${active === 1 ? "y" : "ies"} on`;
-  safeHTML($("#ai-chip"), `AI: <b>${esc(S.ai.name)}</b><br>Phone: ${S.telegram.connected ? "connected" : "not set up"}`);
+  $("#brand-sub").textContent = S.auto ? (S.auto.paused ? "Session needs you" : "Work session running") : `${active} dut${active === 1 ? "y" : "ies"} on`;
+  safeHTML($("#ai-chip"), `AI: <b>${esc(S.ai.name)}</b><br>Phone: ${S.cloud && S.cloud.linked ? (S.cloud.online ? "web panel online" : "web panel offline") : S.telegram.connected ? "Telegram" : "not set up"}`);
 
   if (page === "home") renderHome();
   if (page === "inbox") renderInbox();
@@ -98,19 +99,26 @@ function renderHome() {
     <div class="hero-top"><span class="pulse ${a.checking ? "on" : ""}"></span>${esc(a.name)}</div>
     <h2>${esc(label)}</h2>
     <p>${esc(a.summary || sub || "Press Check now to see what it's doing.")}</p>
-    <div class="hero-foot"><span>${a.at ? "Checked at " + esc(a.at) : ""}</span><span>${next}</span></div>`);
+    <div class="hero-foot"><span>${a.at ? "Checked at " + esc(a.at) : ""}</span><span>${next}</span>
+      <span class="saved">${S.ai_stats.calls + S.ai_stats.skipped ? `AI today: ${S.ai_stats.calls} used, ${S.ai_stats.skipped} skipped (no change)` : ""}</span></div>`);
   $("#hero").className = "hero " + st;
 
   const au = S.auto;
+  const mins = au ? Math.floor((Date.now() / 1000 - au.started_at) / 60) : 0;
   const autoTile = au ? `
-      <div class="tile-value">${au.paused ? "Paused" : "Driving"}</div>
-      <div class="tile-sub">${esc(au.paused && au.reason ? au.reason : au.goal)}</div>
-      <div class="row-actions">${au.paused ? '<button class="btn small filled" data-act="resume">Resume</button>' : ""}
-        <button class="btn small destructive" data-act="stopauto">Stop</button><span class="spacer"></span><span class="pill blue">${au.steps}/${au.limit}</span></div>`
-    : `<div class="tile-value">Off</div><div class="tile-sub">Give it a goal below and the AI drives ${esc(a.name)} until it's done.</div>`;
+      <div class="tile-value">${au.paused ? "Needs you" : `${mins}${au.minutes ? "/" + au.minutes : ""} min`}</div>
+      <div class="tile-sub">${esc(au.paused && au.reason ? au.reason : (au.last_action || au.goal))}</div>
+      <div class="row-actions">${au.paused ? '<button class="btn small filled" data-act="resume">Resume</button>' : '<button class="btn small" data-act="extend">+30 min</button>'}
+        <button class="btn small destructive" data-act="stopauto">Stop</button><span class="spacer"></span><span class="pill blue">${au.tasks_done || 0} done</span></div>`
+    : `<div class="tile-value">Off</div><div class="tile-sub">Start a work session below and the AI keeps ${esc(a.name)} working for as long as you set.</div>`;
+  const b = S.brain || {};
+  const chat = (S.chat || []).slice(-6);
+  safeHTML($("#chat"), chat.length || b.busy ? chat.map((c) => `<div class="cell"><div class="cell-main"><div class="sub">${c.who === "you" ? "You" : "NoTouch"} &middot; ${esc(c.hm || "")}</div><div style="white-space:pre-wrap">${esc(c.text)}</div></div></div>`).join("")
+    + (b.busy ? `<div class="cell"><div class="cell-main"><div class="sub"><span class="spin"></span> ${esc(b.step || "Thinking")}</div></div></div>` : "")
+    : '<div class="empty">Ask anything: open apps, read Teams or Thunderbird, run Hermes for an hour, add a duty. Same as the web panel chat.</div>');
   const m = S.mover;
   safeHTML($("#tiles"), `
-    <div class="tile"><div class="tile-head">${icon("auto", "blue")}Autopilot ${S.deciding ? '<span class="spin" style="margin-left:auto"></span>' : ""}</div>${autoTile}</div>
+    <div class="tile"><div class="tile-head">${icon("auto", "blue")}Work session ${S.deciding ? '<span class="spin" style="margin-left:auto"></span>' : ""}</div>${autoTile}</div>
     <div class="tile"><div class="tile-head">${icon("mouse", "green")}Mouse mover<input type="checkbox" class="switch" data-act="mover" ${m.on ? "checked" : ""}></div>
       <div class="tile-value">${m.on ? "On" : "Off"}</div><div class="tile-sub">${esc(m.on ? m.detail : "Keeps your PC awake while the agent works")}</div></div>
     <div class="tile" data-go="inbox"><div class="tile-head">${icon("inbox", "orange")}Inbox</div>
@@ -184,7 +192,26 @@ function renderPeople() {
     : '<div class="empty">No one yet. Everyone who messages you is treated as "ask first" until you add them as trusted.</div>');
 }
 
+function renderCloud() {
+  const c = S.cloud || {};
+  safeHTML($("#cloud"), c.linked ? `
+    <div class="group pad"><div class="status-line" style="margin:0 0 6px"><span class="dot ${c.online ? "ok" : "bad"}"></span><b>${c.online ? "Online" : "Offline"}</b>&nbsp;as ${esc(c.email)} &middot; this PC is "${esc(c.device)}"</div>
+      <div class="muted">${c.error ? esc(c.error) : "Open the panel on your phone and sign in with the same account. Commands reach this PC within a couple of seconds."}</div>
+      <div class="row-actions" style="margin-top:14px"><button class="btn filled" data-act="openpanel">Open the web panel</button><span class="muted">${esc(c.panel)}</span>
+      <span class="spacer"></span><button class="btn destructive" data-act="cloudout">Unlink</button></div></div>` : `
+    <div class="group steps">
+      <div class="step"><div>Open the web panel (<a href="#" data-act="openpanel">${esc(c.panel || "")}</a>) and create your account. Confirm it from the email you get.</div></div>
+      <div class="step" style="flex-wrap:wrap"><div style="flex:1">Sign in here with the same email and password to link this PC. Only a sign-in token is kept, encrypted; never the password.</div>
+        <div class="form-row" style="width:100%;padding:8px 0 0;gap:8px;display:flex;flex-wrap:wrap">
+          <input id="cl-email" type="email" placeholder="Email" autocomplete="username">
+          <input id="cl-pass" type="password" placeholder="Password" autocomplete="current-password">
+          <input id="cl-name" placeholder="PC name, e.g. Home laptop">
+          <button class="btn filled" data-act="cloudin">Link this PC</button></div></div>
+    </div>`);
+}
+
 function renderPhone() {
+  renderCloud();
   const t = S.telegram;
   safeHTML($("#phone"), t.connected ? `
     <div class="group pad"><div class="status-line" style="margin:0 0 6px"><span class="dot ok"></span><b>Connected</b>${t.bot ? `&nbsp;to @${esc(t.bot)}` : ""}</div>
@@ -414,7 +441,7 @@ function fillSettings() {
 
 // ------------------------------------------------------------------ events
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("button, [data-go], .chip, input[type=checkbox]");
+  const t = e.target.closest("button, a[data-act], [data-go], .chip, input[type=checkbox]");
   if (!t) return;
   if (t.dataset.go) return go(t.dataset.go);
   if (t.dataset.pv) return providerAction(t);
@@ -424,6 +451,7 @@ document.addEventListener("click", async (e) => {
     const r = await api.inbox_act(id, action, ta ? ta.value : null);
     toast(r); return refresh();
   }
+  if (t.dataset.alertAck) { await api.alert_ack(t.dataset.alertAck); return refresh(); }
   if (t.dataset.dutyRun) { await api.duty_run(t.dataset.dutyRun); toast("Running the duty"); return refresh(); }
   if (t.dataset.dutyEdit) return openDuty(S.duties.find((d) => d.id === t.dataset.dutyEdit));
   if (t.dataset.dutyToggle) { await api.duty_toggle(t.dataset.dutyToggle, t.checked); return refresh(); }
@@ -443,7 +471,17 @@ document.addEventListener("click", async (e) => {
     case "stopauto": await api.auto_stop(); toast("Autopilot stopped"); break;
     case "draft": if (!text()) return toast("Type what you want first"); await api.draft(text()); $("#composer").value = ""; toast("Writing a draft. It'll appear in your inbox."); break;
     case "send": if (!text()) return toast("Type a message first"); { const r = await api.send(text()); if (r) toast(r); else { $("#composer").value = ""; toast("Sent to " + S.agent.name); } } break;
-    case "autostart": if (!text()) return toast("Type the goal first"); if (S.auto) return toast("Autopilot is already running"); await api.auto_start(text()); $("#composer").value = ""; toast("Autopilot started"); break;
+    case "autostart": { if (!text()) return toast("Type the instructions first"); if (S.auto) return toast("A work session is already running");
+      const r = await api.auto_start(text(), $("#sessmins").value); if (r) return toast(r); $("#composer").value = ""; toast("Work session started"); break; }
+    case "ask": if (!text()) return toast("Type what you want first"); await api.ask(text()); $("#composer").value = ""; await refresh(); break;
+    case "extend": await api.session_extend(30); toast("Added 30 minutes"); break;
+    case "cloudin": { const em = $("#cl-email").value.trim(), pw = $("#cl-pass").value, nm = $("#cl-name").value.trim();
+      if (!em || !pw) return toast("Email and password");
+      t.disabled = true; t.innerHTML = '<span class="spin"></span>';
+      const r = await api.cloud_sign_in(em, pw, nm); $("#cl-pass").value = ""; t.disabled = false; t.textContent = "Link this PC";
+      toast(r || "Linked. Open the web panel on your phone."); await refresh(); break; }
+    case "cloudout": await api.cloud_sign_out(); toast("Unlinked"); await refresh(); break;
+    case "openpanel": api.open_panel(); break;
     case "newduty": openDuty(null); break;
     case "addperson": {
       const name = $("#person-name").value.trim(); if (!name) return toast("Type a name");
@@ -459,6 +497,7 @@ document.addEventListener("click", async (e) => {
     case "tgtest": await api.telegram_test(); toast("Test alert sent"); break;
     case "tgpanel": await api.telegram_panel(); toast("Panel sent"); break;
     case "openlogs": api.open_logs(); break;
+    case "alerttest": await api.alert_test(); toast(S.telegram.connected ? "Test alert sent to your phone" : "Connect your phone on the Phone page first"); break;
   }
   refresh();
 });
@@ -491,8 +530,10 @@ window.addEventListener("mouseup", () => { if (drag) { drag = null; anim = 60; r
 
 // events pushed from Python
 window.notouch = {
-  alert(p) { toast(p.status === "waiting" ? "The agent needs you" : p.status === "finished" ? "The agent finished" : p.summary); refresh(); },
-  inbox(item) { toast("New in your inbox: " + item.title); refresh(); },
+  // Alerts go to your phone only. The app just updates quietly, no pop-ups or sounds.
+  alert() { refresh(); },
+  inbox() { refresh(); },
+  emergency() { refresh(); },
   telegram(p) { toast(p.ok ? "Telegram connected" : "Telegram: " + p.error); refresh(); },
 };
 
