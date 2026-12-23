@@ -1,5 +1,6 @@
 name: Web panel
 
+# Publishes web/ to the gh-pages branch, which GitHub Pages serves.
 on:
   push:
     branches: [main]
@@ -7,25 +8,26 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  publish:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Push web/ to gh-pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -r web /tmp/site && touch /tmp/site/.nojekyll
+          git switch --orphan gh-pages-new
+          git rm -rfq . >/dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r /tmp/site/. .
+          git add -A
+          git commit -qm "Publish web panel from ${GITHUB_SHA::7}"
+          git push -f origin gh-pages-new:gh-pages
