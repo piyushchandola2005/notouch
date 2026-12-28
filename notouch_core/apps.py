@@ -1,20 +1,46 @@
-"""Open and find apps on the PC (Start menu apps, including Store apps like Teams)."""
+"""Open and find apps on the computer: Start menu apps on Windows (including Store apps
+like Teams), the Applications folders on macOS."""
 
 import json
 import os
 import re
 import subprocess
+import sys
 import time
+from pathlib import Path
 
-from .winapi import bring_to_front, find_window, list_windows
+from .osapi import bring_to_front, find_window, list_windows
 
 _cache: dict = {"at": 0.0, "apps": []}
 _NO_WINDOW = 0x08000000
 
 
+IS_MAC = sys.platform == "darwin"
+_SKIP = re.compile(r"uninstall|readme|help|documentation|release notes|website|license", re.I)
+
+
+def _mac_apps() -> list[dict]:
+    """.app bundles in the Applications folders (one folder level deep, like Microsoft Office)."""
+    apps = {}
+    for base in ("/Applications", "/Applications/Utilities", "/System/Applications",
+                 "/System/Applications/Utilities", str(Path.home() / "Applications")):
+        root = Path(base)
+        if not root.is_dir():
+            continue
+        for p in list(root.glob("*.app")) + list(root.glob("*/*.app")):
+            apps.setdefault(p.stem, str(p))
+    return [{"name": n, "id": i} for n, i in apps.items() if not _SKIP.search(n)]
+
+
 def installed_apps(max_age: float = 600) -> list[dict]:
-    """[{"name", "id"}] from the Start menu. Cached for 10 minutes."""
+    """[{"name", "id"}] from the Start menu (Windows) or Applications (macOS). Cached 10 minutes."""
     if time.time() - _cache["at"] < max_age and _cache["apps"]:
+        return _cache["apps"]
+    if IS_MAC:
+        try:
+            _cache.update(at=time.time(), apps=sorted(_mac_apps(), key=lambda a: a["name"].lower()))
+        except Exception:  # noqa: BLE001
+            pass
         return _cache["apps"]
     try:
         out = subprocess.run(
@@ -26,8 +52,7 @@ def installed_apps(max_age: float = 600) -> list[dict]:
         if isinstance(data, dict):
             data = [data]
         apps = [{"name": a["Name"], "id": a["AppID"]} for a in data if a.get("Name") and a.get("AppID")]
-        skip = re.compile(r"uninstall|readme|help|documentation|release notes|website|license", re.I)
-        apps = [a for a in apps if not skip.search(a["name"])]
+        apps = [a for a in apps if not _SKIP.search(a["name"])]
         _cache.update(at=time.time(), apps=sorted(apps, key=lambda a: a["name"].lower()))
     except Exception:  # noqa: BLE001 - not fatal, the agent just can't list apps
         pass
@@ -73,11 +98,14 @@ def open_app(query: str, wait: float = 20) -> tuple[bool, str]:
         return True, title
     app = find_app(query)
     if not app:
-        return False, f'No app called "{query}" in the Start menu'
+        return False, f'No app called "{query}" in {"Applications" if IS_MAC else "the Start menu"}'
     before = set(list_windows())
     try:
-        os.startfile("shell:AppsFolder\\" + app["id"])
-    except OSError as e:
+        if IS_MAC:
+            subprocess.run(["open", app["id"]], check=True, capture_output=True, timeout=30)
+        else:
+            os.startfile("shell:AppsFolder\\" + app["id"])
+    except (OSError, subprocess.SubprocessError) as e:
         return False, f"Couldn't start {app['name']}: {e}"
     end = time.time() + wait
     while time.time() < end:

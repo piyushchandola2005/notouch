@@ -1,21 +1,27 @@
-"""Settings on disk, plus secrets (API keys, bot token) encrypted with Windows DPAPI.
+"""Settings on disk, plus secrets (API keys, bot token, panel sign-in).
 
-DPAPI ties the encryption to the current Windows user account, so the secrets in
-settings.json can't be read if the file is copied to another account or PC.
+Windows: secrets are encrypted with DPAPI, which ties them to the current Windows
+user, so settings.json can't be read if copied to another account or PC.
+macOS: secrets live in the login Keychain; settings.json only notes that they exist.
 """
 
 import base64
 import ctypes
 import json
 import os
+import sys
+import tempfile
 import threading
-from ctypes import wintypes
 from pathlib import Path
 
-APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / "NoTouch"
+IS_MAC = sys.platform == "darwin"
+if IS_MAC:
+    APP_DIR = Path.home() / "Library" / "Application Support" / "NoTouch"
+else:
+    APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / "NoTouch"
 SETTINGS_FILE = APP_DIR / "settings.json"
 LOG_DIR = APP_DIR / "logs"
-WORK_DIR = Path(os.environ.get("TEMP", APP_DIR)) / "NoTouch"
+WORK_DIR = Path(os.environ.get("TEMP") or tempfile.gettempdir()) / "NoTouch"
 
 DEFAULTS = {
     "move_minutes": 5,
@@ -49,15 +55,17 @@ DEFAULTS = {
 _lock = threading.Lock()
 
 
-# ---------------------------------------------------------------- DPAPI
+# ---------------------------------------------------------------- DPAPI (Windows)
 
-class _BLOB(ctypes.Structure):
-    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-
-
-_crypt32 = ctypes.WinDLL("crypt32")
-_kernel32 = ctypes.WinDLL("kernel32")
 _ENTROPY = b"NoTouch-secrets-v1"
+if not IS_MAC:
+    from ctypes import wintypes
+
+    class _BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    _crypt32 = ctypes.WinDLL("crypt32")
+    _kernel32 = ctypes.WinDLL("kernel32")
 
 
 def _blob(data: bytes) -> _BLOB:
@@ -105,10 +113,27 @@ def save_settings(s: dict) -> None:
             pass
 
 
+# ---------------------------------------------------------------- Keychain (macOS)
+
+_KEYCHAIN = "keychain"  # what settings.json holds for a secret kept in the Keychain
+
+
+def _keyring():
+    from keyring.backends import macOS
+    return macOS.Keyring()
+
+
 def get_secret(s: dict, name: str) -> str:
     enc = s.get("secrets", {}).get(name)
     if not enc:
         return ""
+    if IS_MAC:
+        try:
+            if enc != _KEYCHAIN:
+                return ""
+            return _keyring().get_password("NoTouch", name) or ""
+        except Exception:
+            return ""
     try:
         return _dpapi(base64.b64decode(enc), encrypt=False).decode("utf-8")
     except Exception:
@@ -117,6 +142,17 @@ def get_secret(s: dict, name: str) -> str:
 
 def set_secret(s: dict, name: str, value: str) -> None:
     s.setdefault("secrets", {})
+    if IS_MAC:
+        try:
+            if value:
+                _keyring().set_password("NoTouch", name, value)
+                s["secrets"][name] = _KEYCHAIN
+            else:
+                if s["secrets"].pop(name, None):
+                    _keyring().delete_password("NoTouch", name)
+        except Exception:
+            s["secrets"].pop(name, None)
+        return
     if value:
         s["secrets"][name] = base64.b64encode(_dpapi(value.encode("utf-8"), True)).decode()
     else:

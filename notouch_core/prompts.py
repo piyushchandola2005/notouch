@@ -152,7 +152,7 @@ Reply with ONLY this JSON, nothing else:
 
 
 def with_text(prompt: str, text: str, limit: int = 4000,
-              label: str = "Text read from the same window through Windows accessibility "
+              label: str = "Text read from the same window through the accessibility interface "
                            "(exact wording; the newest part is usually last)") -> str:
     """Add exact window text to a prompt, just before its answer format."""
     text = (text or "").strip()
@@ -209,7 +209,7 @@ Reply with ONLY this JSON, nothing else:
 
 
 # ---------------------------------------------------------------- the agent brain
-BRAIN_PROMPT = """You are NoTouch, the user's personal assistant running on their Windows PC.
+BRAIN_PROMPT = """You are NoTouch, the user's personal assistant running on their computer ({os_name}).
 The user talks to you from their phone or the PC. You act on the PC through the actions below.
 The attached image is a blank placeholder unless a step result says otherwise.
 

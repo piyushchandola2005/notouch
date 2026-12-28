@@ -12,7 +12,7 @@ from .activity import build_report
 from .ai import PROVIDERS, AIError
 from .engine import Engine
 from .store import LOG_DIR
-from .winapi import list_windows
+from .osapi import list_windows, open_path, open_settings_pane
 
 
 class Api:
@@ -90,6 +90,12 @@ class Api:
         from .cloud import PANEL_URL
         webbrowser.open(PANEL_URL)
 
+    def open_permission(self, which):
+        """macOS: open the Privacy & Security pane where NoTouch must be switched on."""
+        from .osapi import ask_permissions
+        ask_permissions()
+        open_settings_pane(which)
+
     def auto_stop(self):
         self._call(self._e.user_stop_auto)
 
@@ -150,7 +156,7 @@ class Api:
     def provider_getkey(self, pid):
         url = PROVIDERS[pid].key_url
         if url:
-            os.startfile(url)
+            open_path(url)
 
     def provider_key(self, pid, key):
         self._call(self._e.set_key, pid, key)

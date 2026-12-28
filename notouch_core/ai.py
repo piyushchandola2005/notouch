@@ -22,9 +22,8 @@ import urllib.request
 from pathlib import Path
 
 from .store import WORK_DIR, get_secret, set_secret
-from .winapi import CREATE_NO_WINDOW
+from .osapi import CREATE_NO_WINDOW, IS_MAC, open_console, open_path
 
-CREATE_NEW_CONSOLE = 0x00000010
 TIMEOUT = 180
 
 
@@ -42,11 +41,16 @@ def _which(*names: str) -> str | None:
 
 def _open_console(command: str) -> None:
     """Run a command in a visible terminal window so the user can follow a sign-in."""
-    subprocess.Popen(["cmd", "/k", command], creationflags=CREATE_NEW_CONSOLE)
+    open_console(command)
 
 
 def _open_url(url: str) -> None:
-    os.startfile(url)
+    open_path(url)
+
+
+# Shown after an install command finishes in the terminal window.
+_DONE = " && echo && echo Done. You can close this window." if IS_MAC else \
+    " && echo. && echo Done. Close this window."
 
 
 def _png(img, max_side: int = 1600) -> bytes:
@@ -166,8 +170,14 @@ class ClaudeCode(_CLIProvider):
 
     def exe(self):
         found = super().exe()
-        fallback = Path.home() / ".local" / "bin" / "claude.exe"
-        return found or (str(fallback) if fallback.exists() else None)
+        if found:
+            return found
+        for fallback in (Path.home() / ".local" / "bin" / "claude.exe",
+                         Path.home() / ".local" / "bin" / "claude",
+                         Path.home() / ".claude" / "local" / "claude"):
+            if fallback.exists():
+                return str(fallback)
+        return None
 
     def status(self) -> dict:
         exe = self.exe()
@@ -249,7 +259,7 @@ class GeminiCLI(_CLIProvider):
         _open_console("gemini")  # first run walks through "Sign in with Google"
 
     def install(self):
-        _open_console("npm install -g @google/gemini-cli && echo. && echo Done. Close this window.")
+        _open_console("npm install -g @google/gemini-cli" + _DONE)
 
 
 class CodexCLI(_CLIProvider):
@@ -294,7 +304,7 @@ class CodexCLI(_CLIProvider):
         _open_console("codex login")  # opens "Sign in with ChatGPT" in the browser
 
     def install(self):
-        _open_console("npm install -g @openai/codex && echo. && echo Done. Close this window.")
+        _open_console("npm install -g @openai/codex" + _DONE)
 
 
 # ===================================================================== APIs

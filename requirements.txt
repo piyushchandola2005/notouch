@@ -1,5 +1,9 @@
 pywebview>=6.2
 pillow>=11
 anthropic>=2.22   # only for the Claude API provider
-pyinstaller>=6   # only to build the exe
-uiautomation
+pyinstaller>=6    # only to build the app
+uiautomation; sys_platform == "win32"
+pyobjc-framework-Cocoa; sys_platform == "darwin"
+pyobjc-framework-Quartz; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices; sys_platform == "darwin"
+keyring; sys_platform == "darwin"

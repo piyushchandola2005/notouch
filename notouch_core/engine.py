@@ -39,7 +39,8 @@ from .telegram import (BOT_COMMANDS, BOT_DESCRIPTION, BOT_SHORT_DESCRIPTION, BUT
 from . import uia
 from .brain import Brain
 from .cloud import Cloud
-from .winapi import (WindowMissing, find_window, grab, idle_seconds, move_cursor_randomly,
+from .osapi import (IS_MAC, WindowMissing, find_window, grab, idle_seconds, move_cursor_randomly, open_path,
+                    permissions,
                      type_into_window)
 
 AUTO_CHECK_SECONDS = 60
@@ -381,6 +382,8 @@ class Engine:
             "ai": {"id": prov.id, "name": prov.name},
             "drafting": self.drafting,
             "ai_stats": {"calls": self.stats["calls"], "skipped": self.stats["skipped"]},
+            "platform": "mac" if IS_MAC else "windows",
+            "perms": permissions(),
             "alerts": sorted(({k: a[k] for k in ("id", "title", "app", "text", "hm", "sent")}
                               for a in self.alerts.values()), key=lambda a: -a["id"]),
         }
@@ -1775,4 +1778,4 @@ class Engine:
 
     def open_logs(self):
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        os.startfile(LOG_DIR)
+        open_path(LOG_DIR)

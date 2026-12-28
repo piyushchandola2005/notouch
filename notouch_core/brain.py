@@ -15,7 +15,7 @@ from PIL import Image
 
 from . import apps, uia
 from . import prompts as P
-from .winapi import WindowMissing, find_window, list_windows
+from .osapi import IS_MAC, WindowMissing, find_window, list_windows
 
 MAX_STEPS = 10
 _BLANK = Image.new("RGB", (64, 64), "white")
@@ -99,6 +99,7 @@ class Brain:
         return dict(agent=e.agent, agent_title=e.agent_title, agent_status=status, session=session,
                     windows=" | ".join(wins) or "none", apps=", ".join(app_names) or "unknown",
                     duties=duties, people=people, now=time.strftime("%A %H:%M"),
+                    os_name="macOS" if IS_MAC else "Windows",
                     patterns="\n".join("- " + p for p in e.s["patterns"]) or "(none yet)",
                     context=e.mem.context_for([], text, limit=12), conversation=conv, request=text)
 

@@ -91,7 +91,18 @@ function render() {
   if (page === "phone") renderPhone();
 }
 
+function renderPerms() {
+  const p = S.perms || {}, need = [];
+  if (p.accessibility === false) need.push(["accessibility", "Accessibility", "move the pointer, type into apps and read them"]);
+  if (p.screen === false) need.push(["screen", "Screen Recording", "see other apps' windows"]);
+  safeHTML($("#perms"), need.length ? `<div class="group list" style="margin-bottom:16px">${need.map(([id, name, why]) => `
+    <div class="cell"><div class="cell-main"><div><b>Allow ${name}</b></div>
+      <div class="sub">macOS needs this so NoTouch can ${why}. Switch NoTouch on in the list, then reopen NoTouch.</div></div>
+      <button class="btn filled small" data-act="perm" data-which="${id}">Open settings</button></div>`).join("")}</div>` : "");
+}
+
 function renderHome() {
+  renderPerms();
   const a = S.agent, st = a.status || "none";
   const [label, sub] = STATUS[st] || ["Not checked yet", ""];
   const next = a.checking ? '<span class="spin"></span> Checking now' : a.next_check != null ? `Next check in ${fmtSecs(a.next_check)}` : "Automatic checks off";
@@ -467,6 +478,7 @@ document.addEventListener("click", async (e) => {
   switch (a) {
     case "check": await api.check(); toast("Checking " + S.agent.name); break;
     case "mover": await api.mover(t.checked); break;
+    case "perm": await api.open_permission(t.dataset.which); break;
     case "resume": await api.auto_resume(); toast("Autopilot resumed"); break;
     case "stopauto": await api.auto_stop(); toast("Autopilot stopped"); break;
     case "draft": if (!text()) return toast("Type what you want first"); await api.draft(text()); $("#composer").value = ""; toast("Writing a draft. It'll appear in your inbox."); break;

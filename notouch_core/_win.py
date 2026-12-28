@@ -287,3 +287,43 @@ def bring_to_front(title_part: str) -> bool:
         user32.ShowWindow(hwnd, SW_RESTORE)
     user32.SetForegroundWindow(hwnd)
     return True
+
+
+# ------------------------------------------------------------ app plumbing
+
+CREATE_NEW_CONSOLE = 0x00000010
+
+
+def single_instance(name: str) -> bool:
+    """True if this is the only copy running. The mutex lives as long as the process."""
+    kernel32.CreateMutexW(None, False, "Local\\" + name)
+    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
+def open_path(target) -> None:
+    """Open a file, folder or URL with its default app."""
+    import os
+    os.startfile(str(target))
+
+
+def open_console(command: str) -> None:
+    """Run a command in a visible terminal so the user can follow a sign-in or install."""
+    import subprocess
+    subprocess.Popen(["cmd", "/k", command], creationflags=CREATE_NEW_CONSOLE)
+
+
+def fix_path() -> None:
+    """Nothing to do on Windows: apps inherit the user's PATH."""
+
+
+def permissions() -> dict:
+    """macOS asks for Accessibility and Screen Recording. Windows needs neither."""
+    return {"accessibility": True, "screen": True}
+
+
+def ask_permissions() -> None:
+    pass
+
+
+def open_settings_pane(which: str) -> None:
+    pass
