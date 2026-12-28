@@ -5,6 +5,8 @@ user, so settings.json can't be read if copied to another account or PC.
 macOS: secrets live in the login Keychain; settings.json only notes that they exist.
 """
 
+from __future__ import annotations
+
 import base64
 import ctypes
 import json

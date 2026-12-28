@@ -102,9 +102,8 @@ def read_window(win, max_chars: int = 6000, timeout: float = 3.0) -> dict:
             elif role in INPUTS and role != "AXTextArea":
                 out["inputs"].append(name or (_ax(el, "AXPlaceholderValue") or ""))
             elif name and role in TEXT_ROLES:
-                if role == "AXTextArea" and _ax(el, "AXFocused"):
+                if role == "AXTextArea":
                     out["inputs"].append(_ax(el, "AXPlaceholderValue") or "")
-                    continue  # the box being typed in, not content
                 if name != last:
                     lines.append(name)
                     last = name

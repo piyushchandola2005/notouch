@@ -65,7 +65,7 @@ def _score(query: str, name: str) -> float:
         return 100
     if n.startswith(q):
         return 80
-    if q in n:
+    if q in n or q.replace(" ", "") in n.replace(" ", ""):  # "text edit" finds TextEdit
         return 60
     qw, nw = set(re.findall(r"\w+", q)), set(re.findall(r"\w+", n))
     return 40 * len(qw & nw) / max(1, len(qw))

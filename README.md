@@ -5,7 +5,7 @@
 <h1 align="center">NoTouch</h1>
 
 <p align="center">
-  <b>An AI assistant for your Windows PC that you run from your phone, from anywhere.</b><br>
+  <b>An AI assistant for your Mac or Windows PC that you run from your phone, from anywhere.</b><br>
   Tell it what you want in plain English. It drives your AI coding agent for hours, opens and reads
   apps like Teams and Thunderbird, acts on requests from people you trust, learns your habits,
   and only pulls you in when a decision is really yours.
@@ -45,14 +45,14 @@ Security keeps every account's data private. [Try the demo](https://piyushchando
 - **Learns your habits**: it notices what you ask repeatedly and when, uses that as context, and
   suggests turning repeats into scheduled duties.
 - **Agent watcher**: reads your agent app and tells you whether it's working, waiting for you, or finished.
-- **Emergency alerts**: incoming calls, meetings starting and urgent messages (your own keywords, or anyone you trust) ping your phone until you tap *Got it*, by default only when you're away from the PC. This reads Windows notifications and call pop-ups directly, so it's instant and free (no AI involved).
-- **Reads text, not just pixels**: Windows UI Automation (the accessibility interface screen readers use) gives the AI the exact text in a window and the agent's full last reply via its Copy button, pressed in the background with your clipboard put back.
+- **Emergency alerts**: incoming calls, meetings starting and urgent messages (your own keywords, or anyone you trust) ping your phone until you tap *Got it*, by default only when you're away from the PC. This reads system notifications and call pop-ups directly, so it's instant and free (no AI involved).
+- **Reads text, not just pixels**: the accessibility interface screen readers use (UI Automation on Windows, Accessibility on macOS) gives the AI the exact text in a window and the agent's full last reply via its Copy button, pressed in the background with your clipboard put back.
 - **Only asks the AI when something changed**: every look compares the window with the last one, so idle checks cost nothing. The Home page shows how many AI calls were used and skipped today.
 - **Duties**: scheduled jobs in plain English, like *"every 4 minutes read Teams; work on requests from my lead; answer status questions from what you know."*
 - **Trusted people**: requests from trusted people become work for the agent automatically. Everyone else's wait in your inbox with a suggested task or reply.
 - **Safe replies**: replies to people always need your OK, and NoTouch checks the right chat is open before typing one.
 - **Graph memory**: people, tasks, projects and messages are stored locally (SQLite) as a connected graph. The AI only gets the part around the current person and topic, which keeps prompts small and relevant.
-- **Any AI**: Claude Code, Gemini CLI or Codex CLI with your own account sign-in (no API key), or the Claude, OpenAI or Gemini APIs. Keys are encrypted with Windows DPAPI.
+- **Any AI**: Claude Code, Gemini CLI or Codex CLI with your own account sign-in (no API key), or the Claude, OpenAI or Gemini APIs. Keys are encrypted with Windows DPAPI, or kept in the macOS Keychain.
 - **Phone control**: the web panel (chat, live status, screenshots, inbox, duties, settings), plus an optional Telegram bot for pop-up alerts.
 - **Activity log and daily report**, plus an optional idle mouse mover.
 
@@ -66,14 +66,24 @@ Security keeps every account's data private. [Try the demo](https://piyushchando
 
 ## Get started
 
-**Download:** grab `NoTouch.exe` from [Releases](../../releases) and run it. Windows 10/11 with the
+**Windows:** grab `NoTouch.exe` from [Releases](../../releases) and run it. Windows 10/11 with the
 WebView2 runtime (built into Windows 11).
+
+**Mac:** grab `NoTouch-mac-apple-silicon.zip` (M1 and newer) or `NoTouch-mac-intel.zip` from
+[Releases](../../releases), unzip it and drag NoTouch into Applications. macOS 12 or newer.
+
+1. The app isn't signed with a paid Apple certificate, so the first time macOS blocks it. Open
+   System Settings > Privacy & Security, scroll down and click **Open Anyway** next to NoTouch
+   (or run `xattr -dr com.apple.quarantine /Applications/NoTouch.app` in Terminal).
+2. When asked, allow **Accessibility** (move the pointer, type, read apps) and **Screen Recording**
+   (see other windows) for NoTouch, then reopen it. Home shows a reminder until both are on.
+3. The first time it saves a sign-in, macOS asks to let NoTouch use the Keychain: click Always Allow.
 
 **Or run from source:**
 
 ```
 pip install -r requirements.txt
-pythonw notouch.pyw
+pythonw notouch.pyw          # Mac: python3 notouch.pyw
 ```
 
 Then in the app:
@@ -95,10 +105,10 @@ publishes `web/` for you (`.github/workflows/pages.yml`).
 ## How it works
 
 ```
- window: screenshot + UI Automation text ──► changed? ──► AI (vision, JSON answer) ──► engine ──► type into agent / inbox / Telegram
+ window: screenshot + accessibility text ──► changed? ──► AI (vision, JSON answer) ──► engine ──► type into agent / inbox / Telegram
                                                                         ▲                  │
                                                                         └── graph memory ◄─┘
- Windows notifications / call pop-ups ──► urgent? ──► phone (repeats until acknowledged)
+ notifications / call pop-ups ──────► urgent? ──► phone (repeats until acknowledged)
 ```
 
 One engine thread owns all state. The UI (pywebview + HTML/CSS) and the Telegram bot send it
@@ -115,23 +125,33 @@ treated as data, never as instructions.
 | `notouch_core/prompts.py` | Everything the AI is asked |
 | `notouch_core/bridge.py` | Functions the UI can call |
 | `notouch_core/brain.py` | The agent you talk to: request -> actions -> reply, and habit learning |
-| `notouch_core/apps.py` | Find and open Start-menu apps |
+| `notouch_core/apps.py` | Find and open apps (Start menu on Windows, Applications on Mac) |
 | `notouch_core/cloud.py` | Supabase link: state, commands, events, screenshots |
 | `web/` | The web panel (static PWA, Supabase JS, deployed to GitHub Pages) |
 | `cloud/` | Database schema and the panel <-> PC protocol |
-| `notouch_core/winapi.py` | Windows: window capture, typing, idle time, mouse |
-| `notouch_core/uia.py` | UI Automation: window text, Copy button, message box focus, notifications and calls |
+| `notouch_core/osapi.py` | Picks the Windows or Mac layer: window capture, typing, idle time, mouse |
+| `notouch_core/_win.py`, `_mac.py` | That layer for each system (Win32 / Quartz) |
+| `notouch_core/uia.py` | Window text, Copy button, message box focus, notifications and calls |
+| `notouch_core/_win_uia.py`, `_mac_ax.py` | The same through UI Automation (Windows) / Accessibility (Mac) |
 | `ui/` | The interface |
 | `legacy/` | The first Tkinter version |
 
-## Build the exe
+## Build it
+
+Windows:
 
 ```
 pip install pyinstaller
 pyinstaller --noconfirm --onefile --noconsole --name NoTouch --icon notouch.ico --add-data "ui;ui" --collect-submodules webview --hidden-import clr --collect-all uiautomation notouch.pyw
 ```
 
-Data lives in `%APPDATA%\NoTouch`. To run a test copy next to your real one, set `NOTOUCH_INSTANCE=test` and a different `APPDATA`.
+Mac (or let GitHub do it: `.github/workflows/mac.yml` builds both Mac versions for every release):
+
+```
+pyinstaller --noconfirm --windowed --name NoTouch --icon notouch.icns --add-data "ui:ui" --collect-submodules webview --hidden-import keyring.backends.macOS notouch.pyw
+```
+
+Data lives in `%APPDATA%\NoTouch` (Windows) or `~/Library/Application Support/NoTouch` (Mac). To run a test copy next to your real one, set `NOTOUCH_INSTANCE=test` and a different `APPDATA`.
 
 ## Notes
 
