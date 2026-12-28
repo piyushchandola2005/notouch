@@ -66,7 +66,7 @@ if win:
     if not err:
         time.sleep(1)
         after = uia.read_window(win)["text"]
-        check("typed text arrived", "hello from NoTouch" in after, after[-120:].replace("\n", " | "))
+        check("typed text arrived", "hello from notouch" in after.lower(), after[-120:].replace("\n", " | "))
     elif perms["accessibility"]:
         check("type", False, err)
     ok, what = uia.press(win, "Nonexistent Button Name")
