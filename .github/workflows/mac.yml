@@ -38,7 +38,8 @@ jobs:
           pip install -r requirements.txt
 
       - name: Smoke test
-        run: python scripts/smoke_mac.py
+        timeout-minutes: 8
+        run: python -u scripts/smoke_mac.py
 
       - name: Build NoTouch.app
         run: |

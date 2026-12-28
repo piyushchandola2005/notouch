@@ -4,13 +4,16 @@ Things that need Accessibility or Screen Recording permission are reported, not 
 those permissions can't be granted on a build machine.
 """
 
+import faulthandler
 import json
 import os
+import threading
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+faulthandler.dump_traceback_later(300, exit=True)  # if anything hangs, show where and stop
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["HOME"] = tempfile.mkdtemp()  # keep settings out of the real home folder
 
@@ -74,12 +77,22 @@ check("classify", uia.classify("Alex is calling you") == "call")
 from notouch_core.store import APP_DIR, get_secret, set_secret  # noqa: E402
 check("settings folder", "Application Support" in str(APP_DIR), str(APP_DIR))
 s = {"secrets": {}}
-try:
-    set_secret(s, "smoke", "value-1")
-    info("keychain", "round trip ok" if get_secret(s, "smoke") == "value-1" else "not available here")
-    set_secret(s, "smoke", "")
-except Exception as e:  # noqa: BLE001
-    info("keychain", f"not available here: {e}")
+result = []
+
+
+def keychain():
+    try:
+        set_secret(s, "smoke", "value-1")
+        result.append("round trip ok" if get_secret(s, "smoke") == "value-1" else "not available here")
+        set_secret(s, "smoke", "")
+    except Exception as e:  # noqa: BLE001
+        result.append(f"not available here: {e}")
+
+
+t = threading.Thread(target=keychain, daemon=True)
+t.start()
+t.join(15)
+info("keychain", result[0] if result else "no answer in 15 s (a build machine can't answer Keychain prompts)")
 
 from notouch_core.engine import Engine  # noqa: E402
 e = Engine()
@@ -87,7 +100,9 @@ time.sleep(3)
 snap = e.snapshot()
 json.dumps(snap, default=str)
 check("engine snapshot", snap["platform"] == "mac", f"windows seen: {len(snap.get('windows', []) or [])}")
-e.shutdown()
+threading.Thread(target=e.shutdown, daemon=True).start()
+time.sleep(2)
 
 print("\n" + ("All checks passed" if not fails else f"{len(fails)} failed: {', '.join(fails)}"))
-sys.exit(1 if fails else 0)
+sys.stdout.flush()
+os._exit(1 if fails else 0)  # don't wait for the engine's background threads
