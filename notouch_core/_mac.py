@@ -207,8 +207,34 @@ def ax_window(win):
 
 
 def _frontmost_pid() -> int:
-    app = NSWorkspace.sharedWorkspace().frontmostApplication()
-    return int(app.processIdentifier()) if app else 0
+    """The app in front right now. Asked through Accessibility, which is always current
+    (NSWorkspace's answer only updates while an app's main loop is running)."""
+    try:
+        from ApplicationServices import AXUIElementCreateSystemWide, AXUIElementGetPid
+        app = _ax(AXUIElementCreateSystemWide(), "AXFocusedApplication")
+        if app is not None:
+            err, pid = AXUIElementGetPid(app, None)
+            if err == _AX_ERR_OK and pid:
+                return int(pid)
+    except Exception:  # noqa: BLE001
+        pass
+    try:  # the frontmost normal window's owner
+        opts = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+        for info in Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []:
+            if info.get(Quartz.kCGWindowLayer, 0) == 0:
+                return int(info.get(Quartz.kCGWindowOwnerPID, 0))
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def _wait_front(pid: int, seconds: float) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if _frontmost_pid() == pid:
+            return True
+        time.sleep(0.1)
+    return _frontmost_pid() == pid
 
 
 def _activate(win) -> bool:
@@ -223,12 +249,15 @@ def _activate(win) -> bool:
         pass
     ra = NSRunningApplication.runningApplicationWithProcessIdentifier_(win.pid)
     if ra is not None:
+        ra.unhide()
         ra.activateWithOptions_(1 << 1)  # NSApplicationActivateIgnoringOtherApps
-    for _ in range(10):
-        if _frontmost_pid() == win.pid:
-            return True
-        time.sleep(0.1)
-    return _frontmost_pid() == win.pid
+    if _wait_front(win.pid, 1.5):
+        return True
+    # Last resort: ask System Events (works even when the calls above are ignored).
+    subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of '
+                    f"(first process whose unix id is {win.pid}) to true"],
+                   capture_output=True, timeout=10)
+    return _wait_front(win.pid, 2.0)
 
 
 def _post_key(code: int, down: bool, text: str | None = None):
