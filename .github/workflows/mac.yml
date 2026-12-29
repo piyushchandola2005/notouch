@@ -10,6 +10,9 @@ on:
       tag:
         description: "Release tag to attach the app to (leave empty to only build)"
         required: false
+      runner:
+        description: "Build only Apple silicon on this runner (e.g. macos-14, macos-26). Empty = both builds"
+        required: false
 
 permissions:
   contents: write
@@ -19,11 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15         # Apple silicon (M1 and newer)
-            arch: apple-silicon
-          - runner: macos-15-intel   # older Intel MacBooks
-            arch: intel
+        include: ${{ fromJSON(inputs.runner && format('[{{"runner":"{0}","arch":"apple-silicon"}}]', inputs.runner) || '[{"runner":"macos-15","arch":"apple-silicon"},{"runner":"macos-15-intel","arch":"intel"}]') }}
+        # apple-silicon runs on every M chip (M1 to M5); intel is for older MacBooks
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
